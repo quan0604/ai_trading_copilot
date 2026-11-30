@@ -4,6 +4,8 @@
 
 ## META và CONFIG_ID
 
+Cách đếm cho Data Engineer: số trường “sau tiền tố `AUDIT2`” tính cả loại bản ghi. Vì vậy `META` có **18 trường** sau `AUDIT2` (toàn dòng 19 cột), còn `POSITION` có **32 trường** sau `AUDIT2` (toàn dòng 33 cột). Trong đó trường cuối của cả hai là CONFIG_ID theo quy định riêng của từng dòng.
+
 Một dòng `META` được phát ra ở nến đầu tiên khi `auditLog` bật. Các trường META cũ giữ nguyên thứ tự và ý nghĩa. `CONFIG_ID` là trường mới ở cuối dòng.
 
 | Vị trí trong dòng đầy đủ | Trường | Ý nghĩa |
@@ -61,11 +63,17 @@ Ngoài ra có các dòng cảnh báo mang tiền tố `AUDIT2,`:
 
 `QTY_MISMATCH` là cảnh báo riêng, không có tiền tố `AUDIT2,`. Nếu xuất toàn bộ Pine Logs, hãy giữ lại dòng này.
 
-## Cách hiểu các mức giá
+## Phân biệt các mức SL/TP
 
 1. **Mức dự kiến lúc tạo lệnh:** `ORDER.plannedEntry`, `ORDER.initialSL`, `ORDER.TP1`, `ORDER.runnerTP` là kế hoạch tại nến tín hiệu. `signalClose` là giá đóng nến dùng để lập kế hoạch; `plannedEntry` đã gồm slippage mô hình hiện có.
 2. **Sau khi khớp:** `FILL.actualEntry` là giá fill emulator quan sát được. `riskToInitialSL` và `riskCash` được tính từ giá này tới stop ban đầu. Các trường TP1/runner trong `FILL` được tính lại theo fill thực tế nếu mục tiêu đó chưa khớp. `FILL` không có trường stop riêng sau fill; dùng `POSITION.initialSL` để xem stop gốc.
 3. **Trạng thái cuối/quản lý:** `POSITION.finalSL` là stop cuối cùng Pine theo dõi khi tổng vị thế đóng; nó có thể đã qua logic BE/trailing hiện có. `POSITION.TP1` và `runnerTP` là các mức mục tiêu cuối Pine theo dõi. `LEG.exitPrice` và `exitReason` là kết quả thực tế từng leg; trường SL/TP trong `LEG` là snapshot lúc leg được đối chiếu. Không thay giá thoát thực tế bằng mức dự kiến.
+
+## Fixture SYNTHETIC và cập nhật parser Data Engineer
+
+Fixture mẫu đầy đủ, chỉ dùng dữ liệu bịa đặt: [`pine_audit_v311_SYNTHETIC.txt`](../../tests/fixtures/synthetic/pine_audit_v311_SYNTHETIC.txt). Fixture kiểm tra META 18, POSITION 32, CONFIG_ID ở cuối hai dòng đó, cùng độ dài ORDER/FILL/LEG chưa đổi.
+
+Parser Data Engineer tại snapshot GD0-DATA-001 còn theo baseline v3.1: `PINE_LEN["META"]=17` và `PINE_LEN["POSITION"]=31`. Khi cập nhật parser/test fixture sang v3.1.1, đổi hai độ dài thành 18 và 32; ORDER=19, FILL=13, LEG=18 vẫn giữ nguyên. Builder META phải nối CONFIG_ID sau `auditTo` (không thay ticker/feed), builder POSITION phải nối CONFIG_ID sau `closedDelta`. Xác minh `CONFIG_ID` tại đúng trường cuối, không chỉ tìm token ở bất kỳ vị trí nào.
 
 ## Phát hiện log thiếu hoặc bị cắt
 

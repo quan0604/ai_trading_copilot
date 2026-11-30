@@ -12,6 +12,15 @@ Nguồn giá trị: `configs/02_CONFIG_PRESETS.json` tại base commit `4765926f
 
 Trong A/B, các trường cài đặt giao dịch không có trong JSON giữ mặc định v3.1. Chín input research không có trong JSON nhưng có thể ảnh hưởng hành vi được khóa về mặc định gốc cho A/B: `rPivot=3`, `rAge=60`, `rSlopeN=3`, `rSlopeMin=0.0`, `rTrendN=10`, `rBodyMin=0.25`, `rCloseMin=0.65`, `rCooldown=20`, `rReLookback=10`. Chọn Custom thì chúng trở lại input gốc có thể chỉnh sửa. Input chỉ dành cho chart/log giữ nguyên định nghĩa và mặc định gốc.
 
+### Kiểm soát input ngoài JSON
+
+Đã rà soát đủ 24 input gốc không có trong JSON:
+
+- **9 input research được khóa về default v3.1 khi A/B** như danh sách trên; giá trị UI dạng `...Custom` không thể làm đổi phép tính A/B.
+- **15 input còn lại chỉ điều khiển log/chart/alert** và không được dùng trong điều kiện tạo/sửa lệnh: `auditLog`, `auditFrom`, `auditTo`, `rLog`, `showZones`, `showEMAs`, `showTrendEMA`, `showTradeLevels`, `showSignalMarks`, `showEarlyPreview`, `enablePreviewAlerts`, `showRejectedMarks`, `showPlanLabels`, `keepPlanLabels`, `showLivePanel`. Trong số này `auditLog`, `auditFrom`, `auditTo`, `rLog` có thể làm log thiếu/khác phạm vi nhưng không đổi tín hiệu.
+
+Vì vậy, trong 83 input gốc của Pine v3.1, 59 trường cấu hình lấy từ JSON, 9 trường strategy ngoài JSON bị cố định về default cho A/B, và 15 input log/hiển thị chỉ tác động đầu ra phụ. Pine v3.1.1 thêm đúng một input chọn Preset, tổng cộng 84 input; Custom vẫn dùng 83 input gốc.
+
 ## Mapping toàn bộ trường JSON
 
 Cột “Input Pine” là biến hiệu lực được logic Pine v3.1 dùng. Cột “Input Custom” là input UI giữ giá trị mặc định gốc; chỉ dùng khi chọn Custom.
