@@ -55,7 +55,8 @@ enum ENUM_RUNNER_MODE
 enum ENUM_SERVER_TZ
   {
    SRV_TZ_NY_CLOSE = 0, // Broker server: GMT+2 winter / GMT+3 US DST (NY-close convention)
-   SRV_TZ_FIXED    = 1  // Fixed offset from InpServerGMT
+   SRV_TZ_FIXED    = 1, // Fixed offset from InpServerGMT
+   SRV_TZ_UNSET    = 2  // PO has not confirmed the broker server timezone
   };
 
 //--- inputs ---------------------------------------------------------
@@ -138,8 +139,8 @@ input ENUM_RUNNER_MODE InpRunMode   = RUNNER_NEXT_ZONE; // Runner target
 input double           InpRunR      = 3.0;              // Runner fixed R
 
 input group "8. Server time (environment, not in JSON)"
-input ENUM_SERVER_TZ InpServerTZ = SRV_TZ_NY_CLOSE; // Broker server time rule
-input int            InpServerGMT = 2;              // Fixed GMT offset (if FIXED)
+input ENUM_SERVER_TZ InpServerTZ = SRV_TZ_UNSET; // PO must confirm; unset refuses to run
+input int            InpServerGMT = 99;          // Fixed UTC offset hours; 99 = not set
 
 input group "9. P1 research flags (unsupported)"
 input bool InpResearchOn = false; // Any P1 research flag ON - NOT SUPPORTED (must be false)
@@ -318,7 +319,25 @@ double CeilTick(double p)           { double t = TickSz(); return Norm(MathCeil(
 double StopRound(double p, int d)   { return (d == 1) ? FloorTick(p) : CeilTick(p); }
 double TargetRound(double p, int d) { return (d == 1) ? CeilTick(p) : FloorTick(p); }
 double SlipPx()                     { return cfg.slipTicks * TickSz(); }
-string P2S(double v)                { return (v == NA_PRICE) ? "NA" : DoubleToString(v, _Digits); }
+int DecimalPlacesForStep(double step)
+  {
+   if(step <= 0) return _Digits;
+   double tolerance = MathMax(1e-18, MathAbs(step) * 1e-12);
+   for(int dg = 0; dg <= 16; dg++)
+     {
+      double roundTrip = StringToDouble(DoubleToString(step, dg));
+      if(MathAbs(step - roundTrip) <= tolerance) return dg;
+     }
+   return 16;
+  }
+int PriceLogDigits()
+  {
+   int dg = _Digits;
+   if(InpTVTickSize > 0) dg = (int)MathMax(dg, DecimalPlacesForStep(InpTVTickSize));
+   return (int)MathMin(dg, 16);
+  }
+// Display only: preserve both MT5 source precision and TV tick decimals. No strategy rounding is done here.
+string P2S(double v)                { return (v == NA_PRICE) ? "NA" : DoubleToString(v, PriceLogDigits()); }
 string D2S(double v, int dg = 4)    { return (v == NA_PRICE) ? "NA" : DoubleToString(v, dg); }
 string TS(datetime t)               { return TimeToString(t, TIME_DATE | TIME_MINUTES); }
 
@@ -350,6 +369,7 @@ bool IsUSDST(datetime utcInstant)
 int ServerGMTOffsetSec(datetime serverTime)
   {
    if(InpServerTZ == SRV_TZ_FIXED) return InpServerGMT * 3600;
+   if(InpServerTZ != SRV_TZ_NY_CLOSE) return 0; // ValidateConfig refuses an unset/unknown mode.
    // Tester: NY-close convention. Evaluate DST on (server - 3h) - see note above.
    return IsUSDST(serverTime - 3 * 3600) ? 3 * 3600 : 2 * 3600;
   }
@@ -1127,9 +1147,21 @@ void LogWarmupMeta()
    LogRow(LK_META, "ema_slow_seed_fraction_left," + DoubleToString(MathPow(1.0 - 2.0 / (cfg.slowLen + 1.0), g_n - 1), 12));
    LogRow(LK_META, "ema_trend_seed_fraction_left," + DoubleToString(MathPow(1.0 - 2.0 / (cfg.trendLen + 1.0), g_n - 1), 12));
    LogRow(LK_META, "warmup_replay_mode,REPLAY_NO_ENTRY");
+   LogRow(LK_META, "cross_state_replay_scope,AVAILABLE_WINDOW_ONLY");
+   LogRow(LK_META, "cross_up_bar_server," + ((g_upTime == 0) ? "NA" : TS(g_upTime)));
+   LogRow(LK_META, "cross_up_age_bars," + ((g_upTime == 0 || IndexOfTime(g_upTime) < 0) ? "NA" : IntegerToString(g_n - 1 - IndexOfTime(g_upTime))));
+   LogRow(LK_META, "cross_up_prev_x," + IntegerToString(g_upPrevX));
+   LogRow(LK_META, "cross_up_used," + (g_upUsed ? "1" : "0"));
+   LogRow(LK_META, "cross_dn_bar_server," + ((g_dnTime == 0) ? "NA" : TS(g_dnTime)));
+   LogRow(LK_META, "cross_dn_age_bars," + ((g_dnTime == 0 || IndexOfTime(g_dnTime) < 0) ? "NA" : IntegerToString(g_n - 1 - IndexOfTime(g_dnTime))));
+   LogRow(LK_META, "cross_dn_prev_x," + IntegerToString(g_dnPrevX));
+   LogRow(LK_META, "cross_dn_used," + (g_dnUsed ? "1" : "0"));
+   LogRow(LK_META, "position_state_source,REPLAY_NO_ENTRY_INITIALIZED_FLAT");
+   LogRow(LK_META, "equity_state_source,INITIAL_CAPITAL_NO_ENTRY_REPLAY");
    LogRow(LK_META, "start_state_position,FLAT");
    LogRow(LK_META, "start_state_equity_tv," + DoubleToString(G_paperEq, 2));
-   LogRow(LK_META, "start_state_note,window start is not Pine state");
+   LogRow(LK_META, "start_state_note,EA post-warmup state; Pine position/equity at this timestamp not reconstructed");
+   LogRow(LK_META, "state_sync_status,UNVERIFIED");
    LogRow(LK_META, "parity_claim,UNVERIFIED");
   }
 
@@ -1148,7 +1180,6 @@ void OnNewBar()
       // M02: replay the whole warmup window with entries disabled, so cross state,
       // PrevX and pivot-independent state come from loaded history, not the last bars only.
       start = 1;
-      LogWarmupMeta();
      }
    else
      {
@@ -1173,6 +1204,7 @@ void OnNewBar()
       g_procN++;
       ProcessBar(i, (!first && i == c));
      }
+   if(first) LogWarmupMeta(); // Capture rebuilt cross state, after no-entry replay.
    g_lastProcessed = gT[c];
    g_firstRun = false;
    g_warmupReady = true;
@@ -1256,6 +1288,10 @@ bool ValidateConfig()
    if(InpMode != BOT_SIGNAL_PAPER) { Print("GD0: chi cho phep PAPER. Tu choi BOT_AUTO_TRADE."); return false; }
    if(GD0_REQUIRE_TESTER && !IsTester()) { Print("GD0: chi chay trong Strategy Tester."); return false; }
    if(GD0_REQUIRE_M5 && _Period != PERIOD_M5) { Print("GD0: chi chay tren M5, chart hien tai la ", EnumToString(_Period)); return false; }
+   if(InpServerTZ == SRV_TZ_UNSET) { Print("GD0: PO chua xac nhan mui gio server. Chon NY-close hoac Fixed sau khi co thong tin broker."); return false; }
+   if(InpServerTZ != SRV_TZ_NY_CLOSE && InpServerTZ != SRV_TZ_FIXED) { Print("GD0: InpServerTZ khong hop le."); return false; }
+   if(InpServerTZ == SRV_TZ_FIXED && (InpServerGMT < -12 || InpServerGMT > 14))
+     { Print("GD0: InpServerGMT chua hop le (99 = chua nhap; gioi han UTC-12 den UTC+14)."); return false; }
    if(cfg.exitOnOpp) { Print("GD0: exitOnOpp chua ho tro (phai false)."); return false; }
    if(cfg.useADX) { Print("GD0: bo loc ADX chua ho tro (phai false)."); return false; }
    if(cfg.useHTF) { Print("GD0: HTF chua ho tro (phai false)."); return false; }
@@ -1347,6 +1383,7 @@ void LogConfigMeta()
    MetaD("risk_pct", cfg.riskPct, 4); MetaB("compound", cfg.compound); MetaD("fixed_capital", cfg.fixedCapital, 2);
    MetaI("slip_ticks", cfg.slipTicks);
    MetaI("calc_bars", cfg.calcBars); MetaI("warmup_min", WARMUP_MIN); MetaI("min_idx", MinIdx());
+   MetaI("price_log_digits", PriceLogDigits());
   }
 
 int OnInit()

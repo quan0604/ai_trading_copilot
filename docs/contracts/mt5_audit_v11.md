@@ -1,6 +1,6 @@
 # Hợp đồng nhật ký kiểm toán MT5 — EA v1.1
 
-- Phiên bản hợp đồng: **1.1** (GD0-MQL5-002). Thay thế 1.0 (GD0-MQL5-001). File sinh bởi bản 1.0 không đọc được bằng schema 1.1.
+- Phiên bản schema: **1.1** (GD0-MQL5-002). Ghi chú làm rõ GD0-MQL5-003 không đổi header CSV hoặc tên cột; file sinh bởi bản 1.0 không đọc được bằng schema 1.1.
 - Áp dụng cho: `src/mql5/EMA920_Pro_v31_Bot_v1.1.mq5`, `GD0_EA_VERSION` = `1.1.1-GD0` (chế độ PAPER, Strategy Tester, M5).
 - Nguồn logic: `baseline/pine/03_EMA_9_20_Cross_Pro_v3.1.pine` (đóng băng).
 - Trạng thái đối chiếu: **UNVERIFIED** cho đến khi có dữ liệu thật (xem handover GD0-MQL5-002).
@@ -45,12 +45,13 @@ Không trộn A/B hay nhiều lần chạy trong cùng một file.
 - Mọi bản ghi liên quan đến một tín hiệu dùng `signal_close_utc_ms` làm khóa liên kết.
 - Quy đổi server → UTC: `GMT+2` mùa đông, `GMT+3` khi DST Mỹ có hiệu lực (quy tắc NY-close). Giờ mơ hồ khi kết thúc DST mùa thu: UNVERIFIED.
 - `SRV_TZ_FIXED`: dùng offset cố định `InpServerGMT`.
+- `SRV_TZ_UNSET` là sentinel an toàn; `InpServerGMT=99` là sentinel fixed-offset. EA từ chối khởi chạy khi timezone chưa được PO xác nhận.
 
 ## 4. Đơn vị
 
 | Đại lượng | Đơn vị |
 |---|---|
-| Giá (`open`, `close`, `entry_*`, `sl_*`, `tp*`, `zone_level`, `fill`, `*_px`) | đơn vị giá của symbol. Làm tròn theo **tick TradingView** (`InpTVTickSize` = Pine `syminfo.mintick`). |
+| Giá (`open`, `close`, `entry_*`, `sl_*`, `tp*`, `zone_level`, `fill`, `*_px`) | đơn vị giá của symbol. `P2S` chỉ định dạng chuỗi với `max(_Digits, số chữ số thập phân cần cho InpTVTickSize)`, tối đa 16; không làm tròn giá trong chiến lược. Các hàm làm tròn chiến lược vẫn dùng tick TradingView như trước. |
 | `ema_*`, `atr`, `unit_risk_tv`(cùng đơn vị tiền TV) | đơn vị giá, 6 chữ số. |
 | `sep_atr`, `risk_atr`, `ext_atr` | bội số ATR (không đơn vị). |
 | `chop` | điểm 0–100. |
@@ -76,10 +77,10 @@ Header: `key,value`. Mỗi dòng đúng hai trường.
 | Server time | `server_tz`, `server_gmt_fixed` | |
 | TradingView spec (PO nhập từ META Pine) | `tv_tick_size`, `tv_qty_step`, `tv_qty_step_source`, `tv_point_value`, `tv_fx_rate`, `tv_slip_px`, `tv_initial_capital` | `tv_qty_step_source` = `INPUT_QTYSTEP` hoặc `MINCONTRACT`. `tv_fx_rate` = 1.0 khi currency USD. |
 | MT5 spec (chẩn đoán) | `mt5_tick_size`, `mt5_point`, `mt5_digits`, `mt5_volume_min`, `mt5_volume_max`, `mt5_volume_step`, `mt5_contract_size` | Không dùng để tính giá hay khối lượng. |
-| Cấu hình đầy đủ | `fast_len`, `slow_len`, `sig_window`, `need_beyond`, `allow_long`, `allow_short`, `exit_on_opp`, `qty_step_in`, `fee_per_lot`, `extra_stop_px`, `swing_str`, `sl_lookback`, `sl_buf_atr`, `min_sl_atr`, `max_sl_atr`, `atr_len`, `use_chop`, `chop_max`, `chop_len`, `use_whip`, `max_prev_x`, `whip_len`, `use_sep`, `sep_min`, `use_trend`, `trend_len`, `use_sess`, `session_start`, `session_end`, `session_utc_offset`, `use_adx`, `use_htf`, `research_on`, `use_room`, `min_room_r`, `piv_len`, `zone_age`, `use_pdhl`, `use_ext`, `ext_max`, `tp1_r`, `tp1_pct`, `be_off_r`, `trail_mode`, `trail_swing_n`, `trail_atr_mult`, `run_mode`, `run_r`, `risk_pct`, `compound`, `fixed_capital`, `slip_ticks`, `calc_bars`, `warmup_min`, `min_idx` | Đủ tham số để tái lập run. `trail_mode`, `run_mode` là số enum. |
-| Warmup (M02) | `warmup_requested_bars`, `warmup_received_bars`, `warmup_status`, `warmup_first_bar_server`, `warmup_first_bar_close_utc_ms`, `warmup_last_bar_server`, `warmup_last_bar_close_utc_ms`, `indicator_min_idx`, `ema_fast_seed_fraction_left`, `ema_slow_seed_fraction_left`, `ema_trend_seed_fraction_left`, `warmup_replay_mode`, `start_state_position`, `start_state_equity_tv`, `start_state_note`, `parity_claim` | Xem mục 6.1. `warmup_replay_mode` = `REPLAY_NO_ENTRY`. `parity_claim` = `UNVERIFIED`. |
+| Cấu hình đầy đủ | `fast_len`, `slow_len`, `sig_window`, `need_beyond`, `allow_long`, `allow_short`, `exit_on_opp`, `qty_step_in`, `fee_per_lot`, `extra_stop_px`, `swing_str`, `sl_lookback`, `sl_buf_atr`, `min_sl_atr`, `max_sl_atr`, `atr_len`, `use_chop`, `chop_max`, `chop_len`, `use_whip`, `max_prev_x`, `whip_len`, `use_sep`, `sep_min`, `use_trend`, `trend_len`, `use_sess`, `session_start`, `session_end`, `session_utc_offset`, `use_adx`, `use_htf`, `research_on`, `use_room`, `min_room_r`, `piv_len`, `zone_age`, `use_pdhl`, `use_ext`, `ext_max`, `tp1_r`, `tp1_pct`, `be_off_r`, `trail_mode`, `trail_swing_n`, `trail_atr_mult`, `run_mode`, `run_r`, `risk_pct`, `compound`, `fixed_capital`, `slip_ticks`, `calc_bars`, `warmup_min`, `min_idx`, `price_log_digits` | Đủ tham số để tái lập run. `trail_mode`, `run_mode` là số enum. `price_log_digits` chỉ mô tả định dạng P2S, không đổi phép tính. |
+| Warmup/trạng thái (M02/MQL5-003) | `warmup_requested_bars`, `warmup_received_bars`, `warmup_status`, `warmup_first_bar_server`, `warmup_first_bar_close_utc_ms`, `warmup_last_bar_server`, `warmup_last_bar_close_utc_ms`, `indicator_min_idx`, `ema_fast_seed_fraction_left`, `ema_slow_seed_fraction_left`, `ema_trend_seed_fraction_left`, `warmup_replay_mode`, `cross_state_replay_scope`, `cross_up_bar_server`, `cross_up_age_bars`, `cross_up_prev_x`, `cross_up_used`, `cross_dn_bar_server`, `cross_dn_age_bars`, `cross_dn_prev_x`, `cross_dn_used`, `position_state_source`, `equity_state_source`, `start_state_position`, `start_state_equity_tv`, `start_state_note`, `state_sync_status`, `parity_claim` | Xem mục 6.1. `warmup_replay_mode` = `REPLAY_NO_ENTRY`; `cross_state_replay_scope` = `AVAILABLE_WINDOW_ONLY`; `state_sync_status` và `parity_claim` = `UNVERIFIED`. |
 
-META warmup chỉ được ghi khi đã nạp đủ cửa sổ warmup. Nếu run không đạt warmup, không có các key này. SUMMARY ghi `run_complete` = 0.
+META warmup chỉ được ghi sau khi đã nạp đủ cửa sổ và replay xong. Nếu run không đạt warmup, không có các key này. SUMMARY ghi `run_complete` = 0.
 
 ### 5.2 BAR (một dòng cho mỗi nến đã đóng từ `MinIdx`)
 
@@ -199,8 +200,30 @@ positions,win,loss,be,winrate_pct,sumR,net_tv,equity_tv,spread_n,spread_median_p
 - Khi đủ, lượt xử lý đầu tiên **replay toàn bộ cửa sổ** với entry bị tắt. Mục đích là để trạng thái cắt, PrevX và SL swing được xây từ lịch sử nạp vào, không chỉ từ vài nến cuối (lỗi của 1.0).
 - Lượt replay ghi BAR từ `MinIdx`, nhưng không ghi SIGNAL và không mở vị thế.
 - `ema_*_seed_fraction_left` = `(1 - 2/(len+1))^(n-1)`: phần sai số do seed SMA còn lại ở nến cuối cửa sổ. Đây là **cận**, không phải số đo parity.
-- `start_state_position` = `FLAT` và `start_state_equity_tv` = vốn ban đầu. Đây là trạng thái bắt đầu của EA, **không phải** trạng thái Pine tại thời điểm cửa sổ bắt đầu. Đối chiếu chỉ hợp lệ khi trạng thái Pine tại đó cũng là FLAT với đúng vốn ban đầu (UNVERIFIED).
-- `MinIdx` vẫn dùng để bỏ qua các nến đầu khi ghi BAR và CANDIDATE. Khác biệt với điều kiện sẵn sàng của Pine (`bar_index > max(trendLen, slLookback + swingStr + 5)`) được ghi là điểm cần đối chiếu.
+- META ghi sau khi replay xong. Cross gần nhất trong cửa sổ được ghi bằng bar server, tuổi, `PrevX` và `used`; các giá trị này chỉ tái lập từ `CopyRates` hiện có (`cross_state_replay_scope=AVAILABLE_WINDOW_ONLY`).
+- `start_state_position=FLAT` vì lượt replay tắt entry; `start_state_equity_tv` bằng vốn ban đầu vì không có PnL được replay. Đây là trạng thái EA sau warmup, **không phải** trạng thái Pine tại cùng timestamp. EA không thể suy ra vị thế mở hoặc equity đã thay đổi của Pine từ indicator warmup.
+- EMA/ATR được khởi tạo từ cửa sổ MT5 nhận được. Số bar warmup và phần dư seed EMA được log, nhưng không chứng minh rằng Pine và MT5 bắt đầu từ cùng bar hoặc cùng feed. Indicator readiness parity vẫn **UNVERIFIED**.
+- `MinIdx` và công thức hiện tại được giữ nguyên. Đối chiếu điều kiện ready của Pine (`bar_index > max(trendLen, slLookback + swingStr + 5)`) với `MinIdx` của EA vẫn **UNVERIFIED**.
+
+### 6.1.1 Đồng bộ trạng thái Pine/EA
+
+Để có phép so sánh trạng thái hợp lệ, cần cùng symbol/feed, cùng OHLC, cùng múi giờ server, cùng thời điểm bắt đầu, cùng preset và vốn khởi đầu. Phương pháp khả thi về nguyên tắc là replay cả hai từ cùng một anchor trước cửa sổ đối chiếu, để indicator, cross, vị thế PAPER và equity đi qua cùng các nến đã đóng.
+
+EA hiện tại **không thực hiện** replay giao dịch từ anchor chung: nó chỉ lấy `calc_bars` nến gần nhất và replay `REPLAY_NO_ENTRY`. Vì vậy chưa thể đồng bộ position/equity Pine ở một thời điểm sau đó. Không được coi `FLAT` và vốn ban đầu trong META là trạng thái Pine. Đây là blocker cho parity trạng thái đầu kỳ.
+
+Điều tra tiếp theo cần dữ liệu PO: Pine `AUDIT2`/trades bao phủ trước anchor; MT5 OHLC/tick history cùng phạm vi; đối chiếu nến trước. Sau khi xác nhận cùng feed và anchor, Tech Lead quyết định có giao một chế độ PAPER warmup replay có entry bị ẩn khỏi log đối chiếu hay một cơ chế khôi phục trạng thái. Không thay Pine/preset, không thay `MinIdx`, và không triển khai cách phục hồi fill rebase trong bước này.
+
+### 6.1.2 Định dạng giá trong log (GD0-MQL5-003)
+
+- `P2S` dùng `max(_Digits, số chữ số thập phân tối thiểu để biểu diễn InpTVTickSize)`, tối đa 16 chữ số. Quy tắc này áp dụng cho OHLC, entry, SL, TP và các trường giá khác gọi `P2S`.
+- `P2S` chỉ định dạng double thành chuỗi. Nó không gọi `RoundTick`, `StopRound` hoặc `TargetRound`; mọi phép làm tròn chiến lược giữ nguyên.
+- Header CSV không đổi. `price_log_digits` ghi độ chính xác định dạng đang dùng trong META.
+- Tick không phải lũy thừa của 10 vẫn được biểu diễn bằng số chữ số thập phân tối thiểu (ví dụ tick 0.25 cần 2 chữ số).
+
+### 6.1.3 Múi giờ server chưa xác nhận
+
+- Preset A/B không chứa múi giờ broker. `InpServerTZ=SRV_TZ_UNSET` và `InpServerGMT=99` khiến EA từ chối khởi chạy, để không âm thầm dùng NY-close hoặc offset giả.
+- PO chọn `SRV_TZ_NY_CLOSE` hoặc `SRV_TZ_FIXED` chỉ sau khi biết quy tắc của broker. Nếu chọn FIXED, nhập offset UTC thực tế trong `InpServerGMT`.
 
 ### 6.2 Các tình huống khác
 
