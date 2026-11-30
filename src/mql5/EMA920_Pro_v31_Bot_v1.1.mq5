@@ -1,13 +1,13 @@
 //+------------------------------------------------------------------+
 //|                                     EMA920_Pro_v31_Bot_v1.1.mq5   |
-//|  GD0-MQL5-001: EA v1.1 - strategy parity candidate                |
+//|  GD0-MQL5-002: EA v1.1 parity corrections R2 (M01-M04)            |
 //|  Logic source of truth: baseline/pine/03_EMA_9_20_Cross_Pro_v3.1  |
 //|  Scope: PAPER only, Strategy Tester only, M5. No real orders,     |
 //|  no external notifications (compiled out, see GD0_* guards).      |
 //|  Research aid only - not investment advice.                       |
 //+------------------------------------------------------------------+
 #property copyright "EMA920 v3.1 MT5 port - GD0 candidate"
-#property version   "1.10"
+#property version   "1.11"
 #property description "EMA 9/20 Cross Pro v3.1 - PAPER only, Strategy Tester only, audit CSV"
 
 //--- GD0 guards (compile-time). Do not change in GD0 ----------------
@@ -17,7 +17,7 @@
 // #define GD0_ALLOW_REAL_TRADING
 #define GD0_REQUIRE_TESTER         1   // 1: refuse to run outside Strategy Tester
 #define GD0_REQUIRE_M5             1   // 1: refuse any timeframe other than M5
-#define GD0_EA_VERSION             "1.1.0-GD0"
+#define GD0_EA_VERSION             "1.1.1-GD0"
 
 #ifdef GD0_ALLOW_REAL_TRADING
 #include <Trade\Trade.mqh>
@@ -64,7 +64,7 @@ enum ENUM_SERVER_TZ
 input group "0. Mode / preset"
 input ENUM_PRESET   InpPreset     = PRESET_CUSTOM;       // Preset (A/B frozen from JSON)
 input ENUM_BOT_MODE InpMode       = BOT_SIGNAL_PAPER;    // Mode (PAPER only)
-input int           InpCalcBars   = 1500;                // Bars loaded for indicators (>= 1500)
+input int           InpCalcBars   = 1500;                // Warmup window: bars required before processing (>= 1500)
 
 input group "1. EMA & signal"
 input int  InpFastLen    = 9;     // EMA fast
@@ -80,9 +80,15 @@ input double InpRiskPct      = 0.75;  // Risk per trade (% of equity base)
 input bool   InpCompound     = true;  // Compound on equity
 input double InpFixedCapital = 2500;  // Initial capital (USD)
 input int    InpSlipTicks    = 5;     // Model slippage (ticks)
-input double InpQtyStepIn    = 0;     // Lot step (0 = symbol volume step)
-input double InpFeePerLot    = 0;     // Fee reserve (USD/lot) - NOT SUPPORTED (must be 0)
+input double InpQtyStepIn    = 0;     // Pine qtyStepIn (0 = use InpTVQtyStep = syminfo.mincontract)
+input double InpFeePerLot    = 0;     // Pine feeReserve (USD/unit) - NOT SUPPORTED (must be 0)
 input double InpExtraStopPx  = 0;     // Extra stop distance (price) - NOT SUPPORTED (must be 0)
+
+input group "2b. TradingView spec (Pine META; no defaults - 0 = refuse to run)"
+input double InpTVTickSize   = 0;     // syminfo.mintick (Pine META). 0 = NOT SET -> refuse
+input double InpTVQtyStep    = 0;     // syminfo.mincontract (used when InpQtyStepIn = 0). 0 = NOT SET -> refuse
+input double InpTVPointValue = 0;     // syminfo.pointvalue (Pine META). 0 = NOT SET -> refuse
+input double InpTVFxRate     = 0;     // request.currency_rate(USD, syminfo.currency); 1.0 if currency = USD. 0 = NOT SET -> refuse
 
 input group "3. Stop loss (swing)"
 input int    InpSwingStr   = 2;    // Swing strength (bars each side)
@@ -139,6 +145,7 @@ input group "9. P1 research flags (unsupported)"
 input bool InpResearchOn = false; // Any P1 research flag ON - NOT SUPPORTED (must be false)
 
 input group "10. Log & display"
+input string InpRunId        = "";    // RUN_ID digits only, <= 16 chars (empty = auto yyyymmddhhmmss + seq)
 input bool  InpLogCSV        = true;  // Write audit CSV files (Common\Files)
 input bool  InpLogCandidates = true;  // Log candidate bars (CANDIDATE)
 input bool  InpDrawArrows    = true;  // Draw signal arrows
@@ -208,6 +215,21 @@ SCfg     cfg;
 int      g_sessStartMin = 360, g_sessEndMin = 1410;
 bool     g_logOn = true;
 string   g_runId = "";
+string   g_runIdSource = "";
+
+// run state (M02 warmup, M04 completeness)
+bool     g_warmupReady = false;   // true once the full warmup window was processed
+int      g_recvBars = 0;          // bars received by the last CopyRates
+datetime g_firstRecvT = 0, g_lastRecvT = 0;
+int      g_dataMissing = 0;       // window fell below calcBars after warmup
+int      g_procResets = 0;        // last processed bar no longer in window (lineage lost)
+int      g_procSkipped = 0;       // bars skipped between two processing steps
+int      g_procN = 0;             // bars processed (includes warmup replay)
+datetime g_firstProcT = 0, g_lastProcT = 0;
+long     g_dataGaps = 0;          // consecutive-bar time gaps > one period (weekend closures expected)
+long     g_maxGapSec = 0;
+int      g_writeErr = 0;          // failed FileOpen / FileWriteString
+string   g_fillKind = "";         // PaperLeg: how the last leg fill was produced
 
 //--- log kinds (one CSV file per kind, one header per file) -----------
 enum ENUM_LOG_KIND
@@ -251,7 +273,7 @@ int      P_dir = 0;
 datetime P_sigTime = 0;
 long     P_key = 0;               // link key = signal_close_utc_ms
 double   P_entry = 0, P_sl0 = 0, P_sl = 0, P_risk = 0, P_tp1 = 0, P_runTP = 0, P_zone = NA_PRICE, P_ext = 0;
-double   P_partLots = 0, P_runLots = 0, P_riskCash = 0;
+double   P_partQty = 0, P_runQty = 0, P_qtyTotal = 0, P_riskCash = 0;   // quantities in TradingView units (Pine qty)
 bool     P_partOpen = false, P_runOpen = false, P_tp1Hit = false;
 double   P_partR = 0, P_runR = 0, P_partFill = NA_PRICE, P_runFill = NA_PRICE;
 string   P_partWhy = "", P_runWhy = "";
@@ -266,13 +288,30 @@ string   G_lastSignal = "-", G_lastEvent = "-";
 //| Helpers                                                           |
 //+------------------------------------------------------------------+
 bool   IsTester()  { return (bool)MQLInfoInteger(MQL_TESTER); }
-double TickSz()
+// TradingView tick (Pine syminfo.mintick, from InpTVTickSize). Used for all rounding and slippage.
+double TickSz()                     { return InpTVTickSize; }
+// MT5 tick: diagnostics only (META), never used for rounding or size.
+double MT5TickSz()
   {
    double t = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   if(t <= 0) t = _Point;
-   return t;
+   return (t > 0) ? t : _Point;
   }
-double Norm(double p)               { return NormalizeDouble(p, _Digits); }
+// Pine qtyStep = qtyStepIn > 0 ? qtyStepIn : syminfo.mincontract
+double TVQtyStep()                  { return (cfg.qtyStepIn > 0) ? cfg.qtyStepIn : InpTVQtyStep; }
+double EpsQ()                       { return MathMax(TVQtyStep() * 1e-6, 1e-10); }   // Pine epsQ
+bool   IsDigits(string s)
+  {
+   int n = StringLen(s);
+   if(n == 0) return false;
+   for(int k = 0; k < n; k++)
+     {
+      ushort ch = StringGetCharacter(s, k);
+      if(ch < '0' || ch > '9') return false;
+     }
+   return true;
+  }
+// Float-noise cleanup only (Pine has no digits rounding).
+double Norm(double p)               { return NormalizeDouble(p, 8); }
 double RoundTick(double p)          { double t = TickSz(); return Norm(MathRound(p / t) * t); }
 double FloorTick(double p)          { double t = TickSz(); return Norm(MathFloor(p / t + 1e-8) * t); }
 double CeilTick(double p)           { double t = TickSz(); return Norm(MathCeil(p / t - 1e-8) * t); }
@@ -391,8 +430,12 @@ bool LoadData()
    MqlRates r[];
    ArraySetAsSeries(r, false);
    int got = CopyRates(_Symbol, _Period, 1, cfg.calcBars, r);   // closed bars only
-   if(got < MinIdx() + 30) return false;
+   g_recvBars = (got > 0) ? got : 0;
+   // M02: nothing is processed until the full requested warmup window is present.
+   if(got < cfg.calcBars) return false;
    if(r[0].time > r[got - 1].time) { Print("CopyRates order unexpected"); return false; }
+   g_firstRecvT = r[0].time;
+   g_lastRecvT = r[got - 1].time;
    g_n = got;
    ArrayResize(gT, got); ArrayResize(gO, got); ArrayResize(gH, got);
    ArrayResize(gL, got); ArrayResize(gC, got); ArrayResize(gSpr, got);
@@ -575,32 +618,42 @@ double Runner(double entry, double risk, double zone, int d)
   }
 
 //+------------------------------------------------------------------+
-//| Sizing (PAPER)                                                    |
+//| Sizing: TradingView model (Pine f_qty). MT5 spec is NOT used.     |
 //+------------------------------------------------------------------+
-double VolStep() { double s = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP); return (s > 0) ? s : 0.01; }
-double LotStep() { return (cfg.qtyStepIn > 0) ? cfg.qtyStepIn : VolStep(); }
-double LossPerLot(int d, double entry, double stopPx)
-  {
-   double pr = 0.0;
-   ENUM_ORDER_TYPE ot = (d == 1) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-   if(!OrderCalcProfit(ot, _Symbol, 1.0, entry, stopPx, pr)) return -1.0;
-   return MathAbs(pr);
-  }
+// Pine riskCashNow = (compound ? strategy.equity : initial_capital) * riskPct / 100
+// G_paperEq is kept in TradingView units (starts at initial capital).
 double RiskBudget()
   {
-   double base = cfg.fixedCapital;
-   if(cfg.compound) base = G_paperEq;
+   double base = cfg.compound ? G_paperEq : cfg.fixedCapital;
    return base * cfg.riskPct / 100.0;
   }
-double CalcLots(int d, double entry, double dist, double budget, double step)
+// Pine f_qty unit risk: (dist + slipPx + extraStopPx) * pointvalue / fxRate + feeReserve
+// extraStopPx and feeReserve are validated to 0 in ValidateConfig.
+double TVUnitRisk(double dist)
   {
-   double lpl = LossPerLot(d, entry, entry - d * (dist + SlipPx()));
-   if(lpl <= 0) return 0.0;
-   lpl += cfg.feePerLot;
-   double lots = MathFloor(budget / lpl / step + 1e-9) * step;
+   return (dist + SlipPx()) * InpTVPointValue / InpTVFxRate;
+  }
+// Pine f_qty: specOK and unitRisk > 0 and budget > 0 ? floor(budget / unitRisk / qtyStep) * qtyStep : 0
+double CalcQtyTV(double budget, double dist)
+  {
+   double ur = TVUnitRisk(dist);
+   if(!(ur > 0) || !(budget > 0)) return 0.0;
+   double st = TVQtyStep();
+   return MathFloor(budget / ur / st) * st;
+  }
+// Diagnostic only: would the MT5 broker spec accept this quantity unchanged?
+// The simulated Pine quantity is never altered by this result.
+string MT5SizeCheck(double qty)
+  {
+   double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
    double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   if(vmax > 0 && lots > vmax) lots = MathFloor(vmax / step) * step;
-   return NormalizeDouble(lots, 8);
+   double vstp = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   if(vmin <= 0 || vstp <= 0) return "MT5_SPEC_MISSING";
+   if(qty < vmin - 1e-9) return "BELOW_MT5_MIN";
+   if(vmax > 0 && qty > vmax + 1e-9) return "ABOVE_MT5_MAX";
+   double k = qty / vstp;
+   if(MathAbs(k - MathRound(k)) > 1e-6) return "NOT_MT5_STEP_MULTIPLE";
+   return "OK";
   }
 
 //+------------------------------------------------------------------+
@@ -612,21 +665,29 @@ bool LogOpen(int k, string header)
   {
    if(!g_logOn) return true;
    string nm = StringFormat("EMA920_v11_%s_%s_%s.csv", cfg.configId, g_runId, g_kindNames[k]);
+   // M04: never overwrite. FILE_WRITE truncates an existing file, so refuse instead.
+   if(FileIsExist(nm, FILE_COMMON))
+     {
+      Print("GD0: file log da ton tai, khong ghi de: ", nm);
+      g_writeErr++;
+      return false;
+     }
    int h = FileOpen(nm, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
    if(h == INVALID_HANDLE)
      {
       Print("Khong mo duoc file log: ", nm, " err=", GetLastError());
+      g_writeErr++;
       return false;
      }
    g_fh[k] = h;
-   FileWriteString(h, "config_id,run_id," + header + "\r\n");
+   if(FileWriteString(h, "config_id,run_id," + header + "\r\n") == 0) g_writeErr++;
    Print("GD0 log file: ", nm);
    return true;
   }
 void LogRow(int k, string fields)
   {
    if(!g_logOn || g_fh[k] == INVALID_HANDLE) return;
-   FileWriteString(g_fh[k], cfg.configId + "," + g_runId + "," + fields + "\r\n");
+   if(FileWriteString(g_fh[k], cfg.configId + "," + g_runId + "," + fields + "\r\n") == 0) g_writeErr++;
   }
 void LogClose()
   {
@@ -704,13 +765,13 @@ int SegHit(int d, double stop, double target, double from, double to, double sli
   {
    if(to > from)
      {
-      if(d == 1) { if(target > 0 && to >= target) { fill = target; return 1; } }
-      else       { if(to >= stop) { fill = stop + slip; return -1; } }
+      if(d == 1) { if(target > 0 && to >= target) { fill = target; g_fillKind = "LIMIT_LEVEL"; return 1; } }
+      else       { if(to >= stop) { fill = stop + slip; g_fillKind = "STOP_LEVEL_SLIP"; return -1; } }
      }
    else if(to < from)
      {
-      if(d == 1) { if(to <= stop) { fill = stop - slip; return -1; } }
-      else       { if(target > 0 && to <= target) { fill = target; return 1; } }
+      if(d == 1) { if(to <= stop) { fill = stop - slip; g_fillKind = "STOP_LEVEL_SLIP"; return -1; } }
+      else       { if(target > 0 && to <= target) { fill = target; g_fillKind = "LIMIT_LEVEL"; return 1; } }
      }
    return 0;
   }
@@ -720,13 +781,13 @@ int PaperLeg(int d, double stop, double target, int i, double &fill)
    double slip = SlipPx();
    if(d == 1)
      {
-      if(o <= stop) { fill = o - slip; return -1; }
-      if(target > 0 && o >= target) { fill = o; return 1; }
+      if(o <= stop) { fill = o - slip; g_fillKind = "STOP_GAP_OPEN_SLIP"; return -1; }
+      if(target > 0 && o >= target) { fill = o; g_fillKind = "LIMIT_GAP_OPEN"; return 1; }
      }
    else
      {
-      if(o >= stop) { fill = o + slip; return -1; }
-      if(target > 0 && o <= target) { fill = o; return 1; }
+      if(o >= stop) { fill = o + slip; g_fillKind = "STOP_GAP_OPEN_SLIP"; return -1; }
+      if(target > 0 && o <= target) { fill = o; g_fillKind = "LIMIT_GAP_OPEN"; return 1; }
      }
    bool highFirst = (h - o) < (o - l);
    double p1 = highFirst ? h : l;
@@ -736,10 +797,12 @@ int PaperLeg(int d, double stop, double target, int i, double &fill)
    return SegHit(d, stop, target, p1, p2, slip, fill);
   }
 
-void LogLeg(int i, string leg, string why, double fill, double legR)
+// expected_level = the level the leg exited against (TP level for a TP exit, stop for a stop exit).
+// fill_kind = how the simulated fill was produced (see PaperLeg). Actual exit price is `fill`.
+void LogLeg(int i, string leg, string why, double fill, double legR, double level, string kind)
   {
    LogRow(LK_LEG, IntegerToString(P_key) + "," + leg + "," + IntegerToString(BarCloseUtcMs(gT[i])) + "," +
-          why + "," + P2S(fill) + "," + D2S(legR, 4));
+          why + "," + P2S(fill) + "," + D2S(legR, 4) + "," + P2S(level) + "," + kind);
   }
 
 void PaperEvalBar(int i)
@@ -747,6 +810,7 @@ void PaperEvalBar(int i)
    double fill = 0;
    if(P_partOpen)
      {
+      g_fillKind = "";
       int r = PaperLeg(P_dir, P_sl, P_tp1, i, fill);
       if(r != 0)
         {
@@ -755,11 +819,12 @@ void PaperEvalBar(int i)
          P_partR = P_dir * (fill - P_entry) / P_risk;
          P_partWhy = (r == 1) ? "TP1" : "SL";
          if(r == 1) P_tp1Hit = true;
-         LogLeg(i, "TP1", P_partWhy, fill, P_partR);
+         LogLeg(i, "TP1", P_partWhy, fill, P_partR, (r == 1) ? P_tp1 : P_sl, g_fillKind);
         }
      }
    if(P_runOpen)
      {
+      g_fillKind = "";
       int r = PaperLeg(P_dir, P_sl, P_runTP, i, fill);
       if(r != 0)
         {
@@ -767,7 +832,7 @@ void PaperEvalBar(int i)
          P_runFill = fill;
          P_runR = P_dir * (fill - P_entry) / P_risk;
          P_runWhy = (r == 1) ? "TP2" : (P_tp1Hit ? "BE/Trail" : "SL");
-         LogLeg(i, "RUN", P_runWhy, fill, P_runR);
+         LogLeg(i, "RUN", P_runWhy, fill, P_runR, (r == 1) ? P_runTP : P_sl, g_fillKind);
         }
      }
   }
@@ -785,9 +850,9 @@ void ResetPosition()
 
 void FinalizePosition(int i)
   {
-   double tot = P_partLots + P_runLots;
-   double posR = (tot > 0) ? (P_partLots * P_partR + P_runLots * P_runR) / tot : 0;
-   double pnl = posR * P_riskCash;
+   double tot = P_partQty + P_runQty;
+   double posR = (tot > 0) ? (P_partQty * P_partR + P_runQty * P_runR) / tot : 0;
+   double pnl = posR * P_riskCash;     // TradingView units (Pine: R x riskCash)
    G_paperEq += pnl;
 
    ST_n++;
@@ -797,10 +862,17 @@ void FinalizePosition(int i)
    else if(pnl < 0) ST_l++;
    else ST_be++;
 
-   string tp2exp = (P_runTP > 0) ? P2S(P_runTP) : "trail";
+   // M03: a TP field holds a fill only when that leg really closed at its TP.
+   // SL, BE/Trail and "no leg" give NA. The actual exit price of each leg is in LEG.
+   string tp1Fill = (P_partWhy == "TP1") ? P2S(P_partFill) : "NA";
+   string tp2Fill = (P_runWhy == "TP2") ? P2S(P_runFill) : "NA";
+   string tp2Exp  = (P_runTP > 0) ? P2S(P_runTP) : "trail";
+   // GD0 does not rebase targets on fill (simulated entry = expected entry), so post-fill == expected.
    LogRow(LK_POSITION, IntegerToString(P_key) + "," + IntegerToString(P_dir) + ",PAPER," +
-          P2S(P_entry) + "," + P2S(P_sl0) + "," + P2S(P_sl) + "," + P2S(P_tp1) + "," + P2S(P_partFill) + "," +
-          tp2exp + "," + P2S(P_runFill) + "," + (P_tp1Hit ? "1" : "0") + "," + P_partWhy + "," + P_runWhy + "," +
+          P2S(P_entry) + "," + P2S(P_sl0) + "," + P2S(P_sl) + "," +
+          P2S(P_tp1) + "," + P2S(P_tp1) + "," + tp1Fill + "," +
+          tp2Exp + "," + tp2Exp + "," + tp2Fill + "," +
+          (P_tp1Hit ? "1" : "0") + "," + P_partWhy + "," + P_runWhy + "," +
           IntegerToString(BarCloseUtcMs(gT[i])) + "," + D2S(posR, 4) + "," + D2S(pnl, 2) + "," + D2S(G_paperEq, 2));
 
    G_lastEvent = StringFormat("Dong %s %+.2fR (%s/%s)", (P_dir == 1) ? "LONG" : "SHORT", posR, P_partWhy, P_runWhy);
@@ -851,29 +923,31 @@ void ManagePosition(int i)
 
 void Enter(int i, int d, double rawSL)
   {
+   // Pine order: planned = round_to_mintick(close + d*slipPx); sl = f_stop; dist = d*(planned - sl)
    double planned = RoundTick(gC[i] + d * SlipPx());   // expected entry (close + slippage)
    double sl = StopRound(rawSL, d);
    double dist = d * (planned - sl);
    if(dist <= 0) return;
 
+   // Pine: riskCashNow, then q = f_qty(riskCashNow, dist) when dist > 0
    double budget = RiskBudget();
-   double step = LotStep();
-   double lots = CalcLots(d, planned, dist, budget, step);
-   double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-   if(lots <= 0 || lots < MathMax(step, vmin) - 1e-9)
+   double qtyStep = TVQtyStep();
+   double q = CalcQtyTV(budget, dist);
+   // Pine gate: q >= qtyStep - epsQ and q > 0, otherwise no order
+   if(!(q > 0) || q < qtyStep - EpsQ())
      {
       LogRow(LK_SIZE_REJECT, IntegerToString(BarCloseUtcMs(gT[i])) + "," + IntegerToString(d) + "," +
-             D2S(lots, 2) + "," + P2S(dist) + "," + D2S(budget, 2));
-      G_lastEvent = "Tin hieu bi bo: khoi luong < lot toi thieu";
+             D2S(q, 8) + "," + P2S(dist) + "," + D2S(budget, 2) + ",QTY_BELOW_STEP");
+      G_lastEvent = "Tin hieu bi bo: khoi luong (TV) < qtyStep";
       return;
      }
-   int units = (int)MathRound(lots / step);
+   // Pine: units = int(round(q / qtyStep)); partUnits = int(floor(units * tp1Pct / 100)); pNoSplit
+   int units = (int)MathRound(q / qtyStep);
    int partU = (int)MathFloor(units * cfg.tp1Pct / 100.0);
-   if(cfg.tp1Pct > 0 && cfg.tp1Pct < 100 && partU == 0) partU = units;   // Pine pNoSplit
-   double partLots = NormalizeDouble(partU * step, 8);
-   double runLots  = NormalizeDouble((units - partU) * step, 8);
-   if(runLots > 0 && runLots < vmin - 1e-9)  { partLots += runLots; runLots = 0; }
-   if(partLots > 0 && partLots < vmin - 1e-9) { runLots += partLots; partLots = 0; }
+   if(cfg.tp1Pct > 0 && cfg.tp1Pct < 100 && partU == 0) partU = units;   // Pine pNoSplit fallback
+   double partQty = partU * qtyStep;
+   double runQty  = (units - partU) * qtyStep;
+   string mt5Check = MT5SizeCheck(q);   // diagnostic only; q is never changed by the MT5 spec
 
    double zone = (d == 1) ? Above(i, planned + (cfg.tp1R + 0.25) * dist)
                           : Below(i, planned - (cfg.tp1R + 0.25) * dist);
@@ -885,20 +959,19 @@ void Enter(int i, int d, double rawSL)
    P_in = true; P_real = false; P_dir = d; P_sigTime = gT[i];
    P_key = BarCloseUtcMs(gT[i]);
    P_sl0 = sl; P_sl = sl; P_zone = zone;
-   P_partLots = partLots; P_runLots = runLots;
+   P_partQty = partQty; P_runQty = runQty; P_qtyTotal = q;
    P_partR = 0; P_runR = 0; P_partWhy = "-"; P_runWhy = "-";
 
-   double entry = planned;               // PAPER: simulated entry = expected entry
+   double entry = planned;               // PAPER: simulated entry = expected entry (no fill rebase in GD0)
    P_entry = entry;
-   P_risk = d * (entry - sl);
-   if(P_risk <= 0) { ResetPosition(); return; }
+   P_risk = dist;                        // Pine pRisk = pDir*(pEntry - pSL0) with pEntry = planned
    P_tp1 = TargetRound(entry + d * cfg.tp1R * P_risk, d);
-   P_runTP = (P_runLots > 0) ? Runner(entry, P_risk, zone, d) : 0.0;
+   P_runTP = (P_runQty > 0) ? Runner(entry, P_risk, zone, d) : 0.0;
    P_ext = entry;
-   P_partOpen = (P_partLots > 0);
-   P_runOpen = (P_runLots > 0);
-   double lpl = LossPerLot(d, entry, sl);
-   P_riskCash = (lpl > 0) ? lpl * (P_partLots + P_runLots) : budget;
+   P_partOpen = (P_partQty > 0);
+   P_runOpen = (P_runQty > 0);
+   // Pine: pRiskCash = q * dist * pointvalue / pFX (TradingView units)
+   P_riskCash = q * P_risk * InpTVPointValue / InpTVFxRate;
 
    DrawSignal(i, d);
    string side = (d == 1) ? "BUY" : "SELL";
@@ -910,13 +983,14 @@ void Enter(int i, int d, double rawSL)
 
    LogRow(LK_SIGNAL, IntegerToString(P_key) + "," + TS(gT[i]) + "," + TS(closeServer) + "," + vn + "," +
           IntegerToString(d) + ",PAPER," + P2S(gC[i]) + "," + P2S(planned) + "," + P2S(P_entry) + "," + P2S(sl) + "," +
-          P2S(P_tp1) + "," + tp2 + "," + P2S(P_risk) + "," + D2S(P_partLots + P_runLots, 2) + "," +
-          D2S(P_partLots, 2) + "," + D2S(P_runLots, 2) + "," + D2S(P_riskCash, 2) + "," + P2S(zone) + "," +
-          Ind(gATR[i]) + "," + Ind(gEF[i]) + "," + Ind(gES[i]) + "," + IntegerToString(gSpr[i]));
+          P2S(P_tp1) + "," + tp2 + "," + P2S(P_risk) + "," + D2S(q, 8) + "," +
+          D2S(P_partQty, 8) + "," + D2S(P_runQty, 8) + "," + D2S(budget, 2) + "," + D2S(P_riskCash, 2) + "," +
+          D2S(TVUnitRisk(dist), 8) + "," + P2S(zone) + "," +
+          Ind(gATR[i]) + "," + Ind(gEF[i]) + "," + Ind(gES[i]) + "," + IntegerToString(gSpr[i]) + "," + mt5Check);
 
-   string msgLong = StringFormat("[EMA920 v1.1] %s %s M%d | Nen dong %s (VN) | Entry %s | SL %s | TP1 %s | TP2 %s | R=%s | Lot %s",
+   string msgLong = StringFormat("[EMA920 v1.1] %s %s M%d | Nen dong %s (VN) | Entry %s | SL %s | TP1 %s | TP2 %s | R=%s | Qty(TV) %s",
                                  side, _Symbol, PeriodSeconds() / 60, vn, P2S(P_entry), P2S(sl), P2S(P_tp1), tp2,
-                                 P2S(P_risk), D2S(P_partLots + P_runLots, 2));
+                                 P2S(P_risk), D2S(q, 8));
    Note(msgLong);
   }
 
@@ -1037,21 +1111,71 @@ void ProcessBar(int i, bool allowEntry)
      }
   }
 
+// M02: warmup evidence, written once when the first full window is replayed.
+void LogWarmupMeta()
+  {
+   LogRow(LK_META, "warmup_requested_bars," + IntegerToString(cfg.calcBars));
+   LogRow(LK_META, "warmup_received_bars," + IntegerToString(g_recvBars));
+   LogRow(LK_META, "warmup_status," + ((g_n >= cfg.calcBars) ? "READY" : "NOT_READY"));
+   LogRow(LK_META, "warmup_first_bar_server," + TS(g_firstRecvT));
+   LogRow(LK_META, "warmup_first_bar_close_utc_ms," + IntegerToString(BarCloseUtcMs(g_firstRecvT)));
+   LogRow(LK_META, "warmup_last_bar_server," + TS(g_lastRecvT));
+   LogRow(LK_META, "warmup_last_bar_close_utc_ms," + IntegerToString(BarCloseUtcMs(g_lastRecvT)));
+   LogRow(LK_META, "indicator_min_idx," + IntegerToString(MinIdx()));
+   // Fraction of the initial SMA-seed difference still present at the last warmup bar.
+   LogRow(LK_META, "ema_fast_seed_fraction_left," + DoubleToString(MathPow(1.0 - 2.0 / (cfg.fastLen + 1.0), g_n - 1), 12));
+   LogRow(LK_META, "ema_slow_seed_fraction_left," + DoubleToString(MathPow(1.0 - 2.0 / (cfg.slowLen + 1.0), g_n - 1), 12));
+   LogRow(LK_META, "ema_trend_seed_fraction_left," + DoubleToString(MathPow(1.0 - 2.0 / (cfg.trendLen + 1.0), g_n - 1), 12));
+   LogRow(LK_META, "warmup_replay_mode,REPLAY_NO_ENTRY");
+   LogRow(LK_META, "start_state_position,FLAT");
+   LogRow(LK_META, "start_state_equity_tv," + DoubleToString(G_paperEq, 2));
+   LogRow(LK_META, "start_state_note,window start is not Pine state");
+   LogRow(LK_META, "parity_claim,UNVERIFIED");
+  }
+
 void OnNewBar()
   {
-   if(!LoadData()) return;
+   if(!LoadData())
+     {
+      if(!g_firstRun) g_dataMissing++;   // window fell below calcBars after warmup
+      return;
+     }
    int c = g_n - 1;
    bool first = g_firstRun;
    int start;
-   if(first) start = MathMax(1, c - (cfg.sigWindow + 2));
+   if(first)
+     {
+      // M02: replay the whole warmup window with entries disabled, so cross state,
+      // PrevX and pivot-independent state come from loaded history, not the last bars only.
+      start = 1;
+      LogWarmupMeta();
+     }
    else
      {
       int k = IndexOfTime(g_lastProcessed);
-      start = (k < 0) ? c : k + 1;
+      if(k < 0) { g_procResets++; start = c; }   // lineage lost: last processed bar not in window
+      else
+        {
+         int skipped = c - k - 1;
+         if(skipped > 0) g_procSkipped += skipped;
+         start = k + 1;
+        }
      }
-   for(int i = start; i <= c; i++) ProcessBar(i, (!first && i == c));
+   for(int i = start; i <= c; i++)
+     {
+      if(i > 0)
+        {
+         long dt = (long)(gT[i] - gT[i - 1]);
+         if(dt > PeriodSeconds()) { g_dataGaps++; if(dt > g_maxGapSec) g_maxGapSec = dt; }
+        }
+      if(g_firstProcT == 0) g_firstProcT = gT[i];
+      g_lastProcT = gT[i];
+      g_procN++;
+      ProcessBar(i, (!first && i == c));
+     }
    g_lastProcessed = gT[c];
    g_firstRun = false;
+   g_warmupReady = true;
    UpdatePanel();
   }
 
@@ -1138,6 +1262,14 @@ bool ValidateConfig()
    if(cfg.researchOn) { Print("GD0: cac co nghien cuu P1 (tru Entry Extension) chua ho tro (phai OFF)."); return false; }
    if(cfg.feePerLot != 0) { Print("GD0: feeReserve chua ho tro (phai 0)."); return false; }
    if(cfg.extraStopPx != 0) { Print("GD0: extraStopPx chua ho tro (phai 0)."); return false; }
+   // M01: TradingView spec must come from Pine META. 0 is not a valid default.
+   if(!(InpTVTickSize > 0))   { Print("GD0: InpTVTickSize chua nhap (lay syminfo.mintick tu META Pine)."); return false; }
+   if(!(TVQtyStep() > 0))     { Print("GD0: qtyStep TV chua nhap (InpTVQtyStep = syminfo.mincontract, hoac InpQtyStepIn > 0)."); return false; }
+   if(!(InpTVPointValue > 0)) { Print("GD0: InpTVPointValue chua nhap (lay syminfo.pointvalue tu META Pine)."); return false; }
+   if(!(InpTVFxRate > 0))     { Print("GD0: InpTVFxRate chua nhap (1.0 neu currency = USD, nguoc lai lay request.currency_rate)."); return false; }
+   // M04: RUN_ID must be digits only (parity.py file pattern \d+).
+   if(InpRunId != "" && (!IsDigits(InpRunId) || StringLen(InpRunId) > 16))
+     { Print("GD0: InpRunId chi gom chu so, toi da 16 ky tu."); return false; }
    if(cfg.calcBars < WARMUP_MIN) { Print("GD0: InpCalcBars phai >= ", WARMUP_MIN); return false; }
    if(cfg.calcBars < MinIdx() + 300) { Print("InpCalcBars qua nho, can >= ", MinIdx() + 300); return false; }
    if(cfg.fastLen < 1 || cfg.slowLen < 2 || cfg.tp1Pct < 0 || cfg.tp1Pct > 100 || cfg.atrLen < 1 || cfg.chopLen < 2)
@@ -1152,6 +1284,71 @@ bool ValidateConfig()
 //+------------------------------------------------------------------+
 //| Events                                                            |
 //+------------------------------------------------------------------+
+// M04: RUN_ID is digits only (parity.py matches \d+). A RUN_ID is refused when any of its
+// files already exists, because FILE_WRITE would truncate them. Auto ID = yyyymmddhhmmss + 2-digit seq.
+bool RunIdFree(string runId)
+  {
+   for(int k = 0; k < LK_COUNT; k++)
+     {
+      string nm = StringFormat("EMA920_v11_%s_%s_%s.csv", cfg.configId, runId, g_kindNames[k]);
+      if(FileIsExist(nm, FILE_COMMON)) return false;
+     }
+   return true;
+  }
+bool MakeRunId()
+  {
+   if(InpRunId != "")
+     {
+      g_runIdSource = "PO_INPUT";
+      g_runId = InpRunId;
+      return RunIdFree(g_runId);
+     }
+   MqlDateTime t;
+   TimeToStruct(TimeLocal(), t);
+   string base = StringFormat("%04d%02d%02d%02d%02d%02d", t.year, t.mon, t.day, t.hour, t.min, t.sec);
+   for(int seq = 1; seq <= 99; seq++)
+     {
+      string cand = base + StringFormat("%02d", seq);
+      if(RunIdFree(cand))
+        {
+         g_runId = cand;
+         g_runIdSource = "AUTO_TIME_SEQ";
+         return true;
+        }
+     }
+   return false;
+  }
+void MetaS(string k, string v)         { LogRow(LK_META, k + "," + v); }
+void MetaI(string k, long v)           { LogRow(LK_META, k + "," + IntegerToString(v)); }
+void MetaD(string k, double v, int dg) { LogRow(LK_META, k + "," + DoubleToString(v, dg)); }
+void MetaB(string k, bool v)           { LogRow(LK_META, k + "," + (v ? "1" : "0")); }
+// Full configuration in META (M04: "META records full config").
+void LogConfigMeta()
+  {
+   MetaI("fast_len", cfg.fastLen); MetaI("slow_len", cfg.slowLen); MetaI("sig_window", cfg.sigWindow);
+   MetaB("need_beyond", cfg.needBeyond); MetaB("allow_long", cfg.allowLong); MetaB("allow_short", cfg.allowShort);
+   MetaB("exit_on_opp", cfg.exitOnOpp);
+   MetaD("qty_step_in", cfg.qtyStepIn, 8); MetaD("fee_per_lot", cfg.feePerLot, 8); MetaD("extra_stop_px", cfg.extraStopPx, 8);
+   MetaI("swing_str", cfg.swingStr); MetaI("sl_lookback", cfg.slLookback); MetaD("sl_buf_atr", cfg.slBufATR, 4);
+   MetaD("min_sl_atr", cfg.minSLATR, 4); MetaD("max_sl_atr", cfg.maxSLATR, 4); MetaI("atr_len", cfg.atrLen);
+   MetaB("use_chop", cfg.useChop); MetaD("chop_max", cfg.chopMax, 2); MetaI("chop_len", cfg.chopLen);
+   MetaB("use_whip", cfg.useWhip); MetaI("max_prev_x", cfg.maxPrevX); MetaI("whip_len", cfg.whipLen);
+   MetaB("use_sep", cfg.useSep); MetaD("sep_min", cfg.sepMin, 4);
+   MetaB("use_trend", cfg.useTrend); MetaI("trend_len", cfg.trendLen);
+   MetaB("use_sess", cfg.useSess); MetaS("session_start", cfg.sessStart); MetaS("session_end", cfg.sessEnd);
+   MetaI("session_utc_offset", cfg.sessUTC);
+   MetaB("use_adx", cfg.useADX); MetaB("use_htf", cfg.useHTF); MetaB("research_on", cfg.researchOn);
+   MetaB("use_room", cfg.useRoom); MetaD("min_room_r", cfg.minRoomR, 4);
+   MetaI("piv_len", cfg.pivLen); MetaI("zone_age", cfg.zoneAge); MetaB("use_pdhl", cfg.usePDHL);
+   MetaB("use_ext", cfg.useExt); MetaD("ext_max", cfg.extMax, 4);
+   MetaD("tp1_r", cfg.tp1R, 4); MetaI("tp1_pct", cfg.tp1Pct); MetaD("be_off_r", cfg.beOffR, 4);
+   MetaI("trail_mode", (long)cfg.trail); MetaI("trail_swing_n", cfg.trailSwN); MetaD("trail_atr_mult", cfg.trailATRm, 4);
+   MetaI("run_mode", (long)cfg.runMode); MetaD("run_r", cfg.runR, 4);
+   MetaD("risk_pct", cfg.riskPct, 4); MetaB("compound", cfg.compound); MetaD("fixed_capital", cfg.fixedCapital, 2);
+   MetaI("slip_ticks", cfg.slipTicks);
+   MetaI("calc_bars", cfg.calcBars); MetaI("warmup_min", WARMUP_MIN); MetaI("min_idx", MinIdx());
+  }
+
 int OnInit()
   {
    g_logOn = InpLogCSV;
@@ -1163,57 +1360,84 @@ int OnInit()
 
    if(!ValidateConfig()) return INIT_PARAMETERS_INCORRECT;
 
-   g_runId = IntegerToString((long)TimeLocal());
+   if(!MakeRunId())
+     {
+      Print("GD0: khong tao duoc RUN_ID (RUN_ID da ton tai file, hoac het 99 so thu tu). Tu choi chay, khong ghi de.");
+      return INIT_FAILED;
+     }
    G_paperEq = cfg.fixedCapital;
 
    bool ok = true;
    ok = ok && LogOpen(LK_META, "key,value");
    ok = ok && LogOpen(LK_BAR, "bar_open_server,bar_close_utc_ms,open,high,low,close,ema_fast,ema_slow,ema_trend,atr,chop,cross_up,cross_dn,prev_x,session_ok,spread_pts");
    ok = ok && LogOpen(LK_CANDIDATE, "signal_close_utc_ms,bar_open_server,dir,result,reasons,close,ema_fast,ema_slow,atr,chop,sep_atr,risk_atr,ext_atr,prev_x,spread_pts");
-   ok = ok && LogOpen(LK_SIGNAL, "signal_close_utc_ms,bar_open_server,signal_close_server,signal_close_vn,dir,mode,signal_close_price,entry_expected,entry_sim,sl_initial,tp1_expected,tp2_expected,risk_px,lots_total,lots_tp1,lots_run,risk_cash,zone_level,atr,ema_fast,ema_slow,spread_pts");
-   ok = ok && LogOpen(LK_LEG, "signal_close_utc_ms,leg,event_bar_close_utc_ms,why,fill,leg_R");
+   ok = ok && LogOpen(LK_SIGNAL, "signal_close_utc_ms,bar_open_server,signal_close_server,signal_close_vn,dir,mode,signal_close_price,entry_expected,entry_sim,sl_initial,tp1_expected,tp2_expected,risk_px,qty_total_tv,qty_tp1_tv,qty_run_tv,budget_tv,risk_cash_tv,unit_risk_tv,zone_level,atr,ema_fast,ema_slow,spread_pts,mt5_size_check");
+   ok = ok && LogOpen(LK_LEG, "signal_close_utc_ms,leg,event_bar_close_utc_ms,why,fill,leg_R,expected_level,fill_kind");
    ok = ok && LogOpen(LK_SLMOVE, "signal_close_utc_ms,event_bar_close_utc_ms,old_sl,new_sl,ext_extreme");
-   ok = ok && LogOpen(LK_POSITION, "signal_close_utc_ms,dir,mode,entry_sim,sl_initial,sl_final,tp1_expected,tp1_fill,tp2_expected,tp2_fill,tp1_hit,part_why,run_why,exit_bar_close_utc_ms,R,pnl_usd,equity_paper");
-   ok = ok && LogOpen(LK_SIZE_REJECT, "event_bar_close_utc_ms,dir,lots,dist_px,budget_usd");
-   ok = ok && LogOpen(LK_SUMMARY, "positions,win,loss,be,winrate_pct,sumR,net_usd,paper_equity,spread_n,spread_median_pts,spread_min_pts,spread_max_pts,spread_unit");
+   ok = ok && LogOpen(LK_POSITION, "signal_close_utc_ms,dir,mode,entry_sim,sl_initial,sl_final,tp1_expected,tp1_post_fill,tp1_fill,tp2_expected,tp2_post_fill,tp2_fill,tp1_hit,part_why,run_why,exit_bar_close_utc_ms,R,pnl_tv,equity_tv");
+   ok = ok && LogOpen(LK_SIZE_REJECT, "event_bar_close_utc_ms,dir,qty_tv,dist_px,budget_tv,reason");
+   ok = ok && LogOpen(LK_SUMMARY, "positions,win,loss,be,winrate_pct,sumR,net_tv,equity_tv,spread_n,spread_median_pts,spread_min_pts,spread_max_pts,spread_unit,end_state,stop_reason,first_processed_bar_utc_ms,last_processed_bar_utc_ms,processed_bars,skipped_bars,process_resets,data_gap_bars,max_data_gap_sec,data_missing_events,write_errors,run_complete,incomplete_reason");
+   if(!ok)
+     {
+      LogClose();
+      Print("GD0: khong mo duoc day du file log. Khong chay (khong ghi de file cu).");
+      return INIT_FAILED;
+     }
 
-   LogRow(LK_META, "ea_version," + GD0_EA_VERSION);
-   LogRow(LK_META, "preset," + cfg.presetName);
-   LogRow(LK_META, "config_id," + cfg.configId);
-   LogRow(LK_META, "run_id," + g_runId);
-   LogRow(LK_META, "symbol," + _Symbol);
-   LogRow(LK_META, "period," + EnumToString(_Period));
-   LogRow(LK_META, "tick_size," + DoubleToString(TickSz(), 8));
-   LogRow(LK_META, "point," + DoubleToString(_Point, 8));
-   LogRow(LK_META, "digits," + IntegerToString(_Digits));
-   LogRow(LK_META, "volume_step," + DoubleToString(VolStep(), 8));
-   LogRow(LK_META, "lot_step_used," + DoubleToString(LotStep(), 8));
-   LogRow(LK_META, "contract_size," + DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_CONTRACT_SIZE), 2));
-   LogRow(LK_META, "mode,PAPER");
-   LogRow(LK_META, "tester," + (IsTester() ? "1" : "0"));
-   LogRow(LK_META, "server_tz," + EnumToString(InpServerTZ));
-   LogRow(LK_META, "server_gmt_fixed," + IntegerToString(InpServerGMT));
-   LogRow(LK_META, "session_start," + cfg.sessStart);
-   LogRow(LK_META, "session_end," + cfg.sessEnd);
-   LogRow(LK_META, "session_utc_offset," + IntegerToString(cfg.sessUTC));
-   LogRow(LK_META, "risk_pct," + DoubleToString(cfg.riskPct, 2));
-   LogRow(LK_META, "compound," + (cfg.compound ? "1" : "0"));
-   LogRow(LK_META, "fixed_capital," + DoubleToString(cfg.fixedCapital, 2));
-   LogRow(LK_META, "slip_ticks," + IntegerToString(cfg.slipTicks));
-   LogRow(LK_META, "calc_bars," + IntegerToString(cfg.calcBars));
-   LogRow(LK_META, "warmup_min," + IntegerToString(WARMUP_MIN));
-   LogRow(LK_META, "min_idx," + IntegerToString(MinIdx()));
-   LogRow(LK_META, "entry_extension_on," + (cfg.useExt ? "1" : "0"));
-   LogRow(LK_META, "entry_extension_max," + DoubleToString(cfg.extMax, 2));
-   LogRow(LK_META, "real_trading_compiled,0");
-   LogRow(LK_META, "external_notify_compiled,0");
-   LogRow(LK_META, "start_server," + TS(TimeCurrent()));
-
-   if(!ok) Print("Mot so file log khong mo duoc - kiem tra Common\\Files");
+   MetaS("ea_version", GD0_EA_VERSION);
+   MetaS("run_id_source", g_runIdSource);
+   MetaS("preset", cfg.presetName);
+   MetaS("config_id", cfg.configId);
+   MetaS("run_id", g_runId);
+   MetaS("symbol", _Symbol);
+   MetaS("period", EnumToString(_Period));
+   MetaS("mode", "PAPER");
+   MetaI("tester", IsTester() ? 1 : 0);
+   MetaS("server_tz", EnumToString(InpServerTZ));
+   MetaI("server_gmt_fixed", InpServerGMT);
+   MetaI("real_trading_compiled", 0);
+   MetaI("external_notify_compiled", 0);
+   MetaS("start_server", TS(TimeCurrent()));
+   // TradingView spec (Pine META, entered by PO). Used for every price and size calculation.
+   MetaD("tv_tick_size", InpTVTickSize, 8);
+   MetaD("tv_qty_step", TVQtyStep(), 8);
+   MetaS("tv_qty_step_source", (cfg.qtyStepIn > 0) ? "INPUT_QTYSTEP" : "MINCONTRACT");
+   MetaD("tv_point_value", InpTVPointValue, 8);
+   MetaD("tv_fx_rate", InpTVFxRate, 8);
+   MetaD("tv_slip_px", SlipPx(), 8);
+   MetaD("tv_initial_capital", cfg.fixedCapital, 2);
+   // MT5 broker spec (diagnostics only; never used for rounding or simulated size)
+   MetaD("mt5_tick_size", MT5TickSz(), 8);
+   MetaD("mt5_point", _Point, 8);
+   MetaI("mt5_digits", _Digits);
+   MetaD("mt5_volume_min", SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN), 8);
+   MetaD("mt5_volume_max", SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX), 8);
+   MetaD("mt5_volume_step", SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP), 8);
+   MetaD("mt5_contract_size", SymbolInfoDouble(_Symbol, SYMBOL_TRADE_CONTRACT_SIZE), 2);
+   LogConfigMeta();
 
    Print("EMA920 v1.1 GD0 khoi dong: preset=", cfg.presetName, " config_id=", cfg.configId, " run=", g_runId);
    return INIT_SUCCEEDED;
   }
+
+string ReasonStr(const int reason)
+  {
+   switch(reason)
+     {
+      case REASON_PROGRAM:     return "PROGRAM";
+      case REASON_REMOVE:      return "REMOVED";
+      case REASON_RECOMPILE:   return "RECOMPILE";
+      case REASON_CHARTCHANGE: return "CHART_CHANGE";
+      case REASON_CHARTCLOSE:  return "CHART_CLOSE";
+      case REASON_PARAMETERS:  return "PARAMETERS";
+      case REASON_ACCOUNT:     return "ACCOUNT";
+      case REASON_TEMPLATE:    return "TEMPLATE";
+      case REASON_INITFAILED:  return "INIT_FAILED";
+      case REASON_CLOSE:       return "TERMINAL_CLOSE";
+     }
+   return "OTHER_" + IntegerToString(reason);
+  }
+string UtcOrNA(datetime t) { return (t == 0) ? "NA" : IntegerToString(BarCloseUtcMs(t)); }
 
 void OnDeinit(const int reason)
   {
@@ -1230,12 +1454,27 @@ void OnDeinit(const int reason)
       mn = sorted[0];
       mx = sorted[nS - 1];
      }
-   PrintFormat("EMA920 SUMMARY: config=%s positions=%d win=%d loss=%d be=%d winrate=%.1f%% sumR=%.2f net=%.2f paperEq=%.2f spreadMedian=%.1f",
-               cfg.configId, ST_n, ST_w, ST_l, ST_be, wr, ST_sumR, ST_net, G_paperEq, med);
+   // M04: a run is complete only when warmup was met, no data was missing, no bars were lost,
+   // logs were open and no write failed. Otherwise it is marked incomplete with the reasons.
+   string inc = "";
+   if(!g_logOn) inc += "LOG_OFF|";
+   if(!g_warmupReady) inc += "WARMUP_NOT_MET|";
+   if(g_dataMissing > 0) inc += "DATA_MISSING|";
+   if(g_procResets > 0 || g_procSkipped > 0) inc += "PROCESS_GAP|";
+   if(g_writeErr > 0) inc += "WRITE_ERROR|";
+   int runComplete = (inc == "") ? 1 : 0;
+   if(inc == "") inc = "NONE";
+   string endState = P_in ? "OPEN_AT_STOP" : "FLAT";
+   PrintFormat("EMA920 SUMMARY: config=%s run=%s complete=%d positions=%d win=%d loss=%d be=%d winrate=%.1f%% sumR=%.2f net=%.2f equityTV=%.2f spreadMedian=%.1f",
+               cfg.configId, g_runId, runComplete, ST_n, ST_w, ST_l, ST_be, wr, ST_sumR, ST_net, G_paperEq, med);
    LogRow(LK_SUMMARY, IntegerToString(ST_n) + "," + IntegerToString(ST_w) + "," + IntegerToString(ST_l) + "," +
           IntegerToString(ST_be) + "," + DoubleToString(wr, 2) + "," + DoubleToString(ST_sumR, 4) + "," +
           DoubleToString(ST_net, 2) + "," + DoubleToString(G_paperEq, 2) + "," + IntegerToString(nS) + "," +
-          DoubleToString(med, 2) + "," + DoubleToString(mn, 0) + "," + DoubleToString(mx, 0) + ",points");
+          DoubleToString(med, 2) + "," + DoubleToString(mn, 0) + "," + DoubleToString(mx, 0) + ",points," +
+          endState + "," + ReasonStr(reason) + "," + UtcOrNA(g_firstProcT) + "," + UtcOrNA(g_lastProcT) + "," +
+          IntegerToString(g_procN) + "," + IntegerToString(g_procSkipped) + "," + IntegerToString(g_procResets) + "," +
+          IntegerToString(g_dataGaps) + "," + IntegerToString(g_maxGapSec) + "," + IntegerToString(g_dataMissing) + "," +
+          IntegerToString(g_writeErr) + "," + IntegerToString(runComplete) + "," + inc);
    LogClose();
    Comment("");
   }

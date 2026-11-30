@@ -1,31 +1,36 @@
-# Hợp đồng nhật ký kiểm toán MT5 — EA v1.1 (GD0-MQL5-001)
+# Hợp đồng nhật ký kiểm toán MT5 — EA v1.1
 
-- Phiên bản hợp đồng: 1.0 (GD0)
-- Áp dụng cho: `src/mql5/EMA920_Pro_v31_Bot_v1.1.mq5` (chế độ PAPER, Strategy Tester, M5)
-- Nguồn logic: `baseline/pine/03_EMA_9_20_Cross_Pro_v3.1.pine` (đóng băng)
+- Phiên bản hợp đồng: **1.1** (GD0-MQL5-002). Thay thế 1.0 (GD0-MQL5-001). File sinh bởi bản 1.0 không đọc được bằng schema 1.1.
+- Áp dụng cho: `src/mql5/EMA920_Pro_v31_Bot_v1.1.mq5`, `GD0_EA_VERSION` = `1.1.1-GD0` (chế độ PAPER, Strategy Tester, M5).
+- Nguồn logic: `baseline/pine/03_EMA_9_20_Cross_Pro_v3.1.pine` (đóng băng).
+- Trạng thái đối chiếu: **UNVERIFIED** cho đến khi có dữ liệu thật (xem handover GD0-MQL5-002).
 
-## 1. Tên file
+## 1. Tên file và RUN_ID
 
 ```
 EMA920_v11_<CONFIG_ID>_<RUN_ID>_<KIND>.csv
 ```
 
 - `CONFIG_ID`: `V31-A-20261127`, `V31-B-20261130` hoặc `CUSTOM`.
-- `RUN_ID`: số nguyên, là `TimeLocal()` (giây Unix) tại `OnInit`. Mỗi lần chạy tạo một bộ file mới.
+- `RUN_ID`: **chỉ gồm chữ số** (khớp `\d+`), tối đa 16 ký tự.
+  - Tự động (`run_id_source` = `AUTO_TIME_SEQ`): `yyyymmddhhmmss` (giờ máy lúc `OnInit`) + 2 chữ số thứ tự `01`–`99`. Nếu đã có file trùng thì tăng thứ tự.
+  - PO nhập (`run_id_source` = `PO_INPUT`): input `InpRunId`, chỉ chữ số.
+- **Không ghi đè.** Trước khi mở file, EA kiểm tra mọi `KIND` của `CONFIG_ID` + `RUN_ID`. Nếu có file cũ, EA không chạy (`INIT_FAILED`). Lý do: `FILE_WRITE` cắt file cũ.
+- Phạm vi kiểm tra trùng: thư mục `Common\Files` của agent đang chạy. Nhiều agent có thư mục riêng nên không kiểm tra được chéo (UNVERIFIED).
 - `KIND`: `META`, `BAR`, `CANDIDATE`, `SIGNAL`, `LEG`, `SLMOVE`, `POSITION`, `SIZE_REJECT`, `SUMMARY`.
-- Nơi ghi: `FILE_COMMON` (thư mục Common\Files của môi trường chạy). Trong Strategy Tester, vị trí thực tế do agent của tester quyết định; xem mục 8 của handover (chưa kiểm chứng).
+- Nơi ghi: `FILE_COMMON`. Trong Strategy Tester, vị trí do agent quyết định; xem handover (chưa kiểm chứng).
 
-Không trộn A/B hay nhiều lần chạy trong cùng một file: tên file đã mang `CONFIG_ID` và `RUN_ID`.
+Không trộn A/B hay nhiều lần chạy trong cùng một file.
 
 ## 2. Định dạng chung
 
 | Thuộc tính | Quy định |
 |---|---|
-| Mã hóa | ASCII thuần (không dấu tiếng Việt trong dữ liệu). Source EA cũng ASCII. |
+| Mã hóa | ASCII thuần. |
 | Dòng kết thúc | CRLF (`\r\n`). Dòng cuối có CRLF. |
-| Ngăn cách | dấu phẩy `,`. Không có dấu phẩy trong giá trị. Lý do nhiều giá trị dùng `|`. |
+| Ngăn cách | dấu phẩy `,`. Không có dấu phẩy trong giá trị. Danh sách dùng `\|`. |
 | Dòng đầu | Header. Không có dòng trống. |
-| Hai cột đầu | Mọi dòng (mọi KIND) đều bắt đầu bằng `config_id,run_id`. |
+| Hai cột đầu | Mọi dòng (mọi KIND) bắt đầu bằng `config_id,run_id`. |
 | Giá trị thiếu | Chuỗi `NA`. Không để trống. |
 | Số thập phân | Dấu chấm. Không có dấu phân tách hàng nghìn. |
 
@@ -33,27 +38,28 @@ Không trộn A/B hay nhiều lần chạy trong cùng một file: tên file đ�
 
 | Trường | Kiểu | Ý nghĩa |
 |---|---|---|
-| `*_server` / `bar_open_server` | `YYYY.MM.DD HH:MM` | Giờ server broker (hiển thị, để điều tra DST). Không dùng để khớp với Pine. |
-| `*_utc_ms` | số nguyên, mili giây Unix UTC | **Khóa đối chiếu chính.** Tính bằng `ServerToUTC(open) + PeriodSeconds()` rồi nhân 1000 (= Pine `time_close`). |
+| `*_server` / `bar_open_server` | `YYYY.MM.DD HH:MM` | Giờ server broker (hiển thị). Không dùng để khớp với Pine. |
+| `*_utc_ms` | số nguyên, mili giây Unix UTC | **Khóa đối chiếu chính.** `ServerToUTC(open) + PeriodSeconds()` nhân 1000 (= Pine `time_close`). |
 | `signal_close_vn` | `YYYY.MM.DD HH:MM` | Giờ Việt Nam (UTC+7), chỉ để đọc. |
 
-- Mọi bản ghi liên quan đến một tín hiệu dùng **`signal_close_utc_ms`** làm khóa liên kết (`link key`). Vì EA chỉ có tối đa một vị thế tại một thời điểm, khóa này là duy nhất trong một run.
-- Quy đổi server → UTC: `GMT+2` mùa đông, `GMT+3` khi DST Mỹ đang có hiệu lực (quy tắc NY-close). DST được tính trên `server - 3h`. Giờ mơ hồ khi kết thúc DST mùa thu **chưa được kiểm chứng** (UNVERIFIED).
-- Khi chọn `SRV_TZ_FIXED`, offset cố định `InpServerGMT` được dùng cho mọi nến.
+- Mọi bản ghi liên quan đến một tín hiệu dùng `signal_close_utc_ms` làm khóa liên kết.
+- Quy đổi server → UTC: `GMT+2` mùa đông, `GMT+3` khi DST Mỹ có hiệu lực (quy tắc NY-close). Giờ mơ hồ khi kết thúc DST mùa thu: UNVERIFIED.
+- `SRV_TZ_FIXED`: dùng offset cố định `InpServerGMT`.
 
 ## 4. Đơn vị
 
 | Đại lượng | Đơn vị |
 |---|---|
-| Giá (`open`, `close`, `entry_*`, `sl_*`, `tp*`, `zone_level`, `fill`, `*_px`) | đơn vị giá của symbol (XAUUSD: USD/oz), làm tròn theo `_Digits` |
-| `ema_*`, `atr`, `sep_atr`, `risk_atr`, `ext_atr` | đơn vị giá (6 chữ số thập phân); `sep_atr`, `risk_atr`, `ext_atr` là bội số của ATR (không đơn vị) |
-| `chop` | điểm 0–100 (6 chữ số) |
-| `spread_pts` | **points** (`MqlRates.spread`, nhân với `_Point`) |
-| `spread_median_pts`, `spread_min_pts`, `spread_max_pts` | points, `spread_unit` = `points` |
-| `lots_*` | lot (làm tròn theo bước khối lượng dùng) |
-| `risk_cash`, `pnl_usd`, `paper_equity`, `budget_usd` | USD (đơn vị tiền paper, không phải tiền thật) |
-| `R`, `leg_R`, `sumR` | bội số R (không đơn vị), 4 chữ số |
-| `winrate_pct` | phần trăm, 2 chữ số |
+| Giá (`open`, `close`, `entry_*`, `sl_*`, `tp*`, `zone_level`, `fill`, `*_px`) | đơn vị giá của symbol. Làm tròn theo **tick TradingView** (`InpTVTickSize` = Pine `syminfo.mintick`). |
+| `ema_*`, `atr`, `unit_risk_tv`(cùng đơn vị tiền TV) | đơn vị giá, 6 chữ số. |
+| `sep_atr`, `risk_atr`, `ext_atr` | bội số ATR (không đơn vị). |
+| `chop` | điểm 0–100. |
+| `spread_pts` | **points** MT5 (`MqlRates.spread`). |
+| `qty_*_tv` | số lượng theo Pine (`qty`), bước `tv_qty_step`. **Không phải lot MT5.** |
+| `budget_tv`, `risk_cash_tv`, `pnl_tv`, `equity_tv` | tiền TradingView = `syminfo.currency`. Không phải USD trừ khi currency là USD. Là tiền paper, không phải tiền thật. |
+| `R`, `leg_R`, `sumR` | bội số R (4 chữ số). |
+| `winrate_pct` | phần trăm (2 chữ số). |
+| `mt5_*` | thông số broker MT5, chỉ chẩn đoán. Không dùng để tính giá hay khối lượng. |
 
 ## 5. Các KIND và schema
 
@@ -61,39 +67,29 @@ Mọi dòng có tiền tố `config_id,run_id,`. Các cột dưới đây nằm 
 
 ### 5.1 META (cặp khóa–giá trị)
 
-Header: `key,value`. Mỗi dòng là một cặp `key,value`.
+Header: `key,value`. Mỗi dòng đúng hai trường.
 
-| key | Ví dụ | Ghi chú |
+| Nhóm | Key | Ghi chú |
 |---|---|---|
-| ea_version | 1.1.0-GD0 | |
-| preset | A / B / Custom | |
-| config_id | V31-A-20261127 | |
-| run_id | 1764493200 | |
-| symbol, period | XAUUSD, PERIOD_M5 | symbol không bị EA ép; PO phải dùng XAUUSD |
-| tick_size, point, digits | | |
-| volume_step, lot_step_used | | `lot_step_used` = bước thực dùng (có thể là `InpQtyStepIn`) |
-| contract_size | | |
-| mode | PAPER | |
-| tester | 1 / 0 | |
-| server_tz, server_gmt_fixed | | |
-| session_start, session_end, session_utc_offset | 06:00, 23:30, 7 | |
-| risk_pct, compound, fixed_capital, slip_ticks | | |
-| calc_bars, warmup_min, min_idx | | `warmup_min` = 1500 |
-| entry_extension_on, entry_extension_max | | |
-| real_trading_compiled | 0 | luôn 0 trong GD0 |
-| external_notify_compiled | 0 | luôn 0 trong GD0 |
-| start_server | | |
+| Định danh | `ea_version`, `run_id_source`, `preset`, `config_id`, `run_id`, `symbol`, `period`, `mode`, `tester`, `start_server` | `mode` = PAPER. `tester` = 1/0. |
+| Cờ compile | `real_trading_compiled`, `external_notify_compiled` | luôn 0 trong GD0. |
+| Server time | `server_tz`, `server_gmt_fixed` | |
+| TradingView spec (PO nhập từ META Pine) | `tv_tick_size`, `tv_qty_step`, `tv_qty_step_source`, `tv_point_value`, `tv_fx_rate`, `tv_slip_px`, `tv_initial_capital` | `tv_qty_step_source` = `INPUT_QTYSTEP` hoặc `MINCONTRACT`. `tv_fx_rate` = 1.0 khi currency USD. |
+| MT5 spec (chẩn đoán) | `mt5_tick_size`, `mt5_point`, `mt5_digits`, `mt5_volume_min`, `mt5_volume_max`, `mt5_volume_step`, `mt5_contract_size` | Không dùng để tính giá hay khối lượng. |
+| Cấu hình đầy đủ | `fast_len`, `slow_len`, `sig_window`, `need_beyond`, `allow_long`, `allow_short`, `exit_on_opp`, `qty_step_in`, `fee_per_lot`, `extra_stop_px`, `swing_str`, `sl_lookback`, `sl_buf_atr`, `min_sl_atr`, `max_sl_atr`, `atr_len`, `use_chop`, `chop_max`, `chop_len`, `use_whip`, `max_prev_x`, `whip_len`, `use_sep`, `sep_min`, `use_trend`, `trend_len`, `use_sess`, `session_start`, `session_end`, `session_utc_offset`, `use_adx`, `use_htf`, `research_on`, `use_room`, `min_room_r`, `piv_len`, `zone_age`, `use_pdhl`, `use_ext`, `ext_max`, `tp1_r`, `tp1_pct`, `be_off_r`, `trail_mode`, `trail_swing_n`, `trail_atr_mult`, `run_mode`, `run_r`, `risk_pct`, `compound`, `fixed_capital`, `slip_ticks`, `calc_bars`, `warmup_min`, `min_idx` | Đủ tham số để tái lập run. `trail_mode`, `run_mode` là số enum. |
+| Warmup (M02) | `warmup_requested_bars`, `warmup_received_bars`, `warmup_status`, `warmup_first_bar_server`, `warmup_first_bar_close_utc_ms`, `warmup_last_bar_server`, `warmup_last_bar_close_utc_ms`, `indicator_min_idx`, `ema_fast_seed_fraction_left`, `ema_slow_seed_fraction_left`, `ema_trend_seed_fraction_left`, `warmup_replay_mode`, `start_state_position`, `start_state_equity_tv`, `start_state_note`, `parity_claim` | Xem mục 6.1. `warmup_replay_mode` = `REPLAY_NO_ENTRY`. `parity_claim` = `UNVERIFIED`. |
 
-### 5.2 BAR (một dòng cho mỗi nến đã đóng được xử lý từ `MinIdx`)
+META warmup chỉ được ghi khi đã nạp đủ cửa sổ warmup. Nếu run không đạt warmup, không có các key này. SUMMARY ghi `run_complete` = 0.
+
+### 5.2 BAR (một dòng cho mỗi nến đã đóng từ `MinIdx`)
 
 Header:
 ```
 bar_open_server,bar_close_utc_ms,open,high,low,close,ema_fast,ema_slow,ema_trend,atr,chop,cross_up,cross_dn,prev_x,session_ok,spread_pts
 ```
 
-- `cross_up`, `cross_dn`: 1/0 — cắt lên/xuống tại nến này.
-- `prev_x`: `PrevX(i)` tại nến này (số cắt trong `whipLen` nến, trừ cắt hiện tại).
-- `session_ok`: 1/0 theo `InSession`.
+- Không đổi so với 1.0.
+- Lượt replay warmup đầu run cũng ghi BAR (từ `MinIdx`), nhưng không có vị thế và không có SIGNAL.
 
 ### 5.3 CANDIDATE (một dòng cho mỗi nến có `baseL` hoặc `baseS`, khi chưa có vị thế)
 
@@ -102,34 +98,42 @@ Header:
 signal_close_utc_ms,bar_open_server,dir,result,reasons,close,ema_fast,ema_slow,atr,chop,sep_atr,risk_atr,ext_atr,prev_x,spread_pts
 ```
 
-- `dir`: 1 (long) / -1 (short).
-- `result`: `PASS` hoặc `REJECT`.
-- `reasons`: `NONE` nếu không có lý do; nếu không thì các mã nối bằng `|`, ví dụ `CHOP|EXTENSION|`. Mã hợp lệ: `CHOP`, `SESSION`, `SEPARATION`, `WHIPSAW`, `EMA_TREND`, `ATR_SL`, `ROOM`, `EXTENSION`.
-- `ext_atr` = `abs(close - EMA fast)/ATR`; `NA` khi ATR không hợp lệ (`ATR <= 0`).
-- `prev_x` = `prevX` đã chụp tại nến cắt (khác với `BAR.prev_x`, là giá trị tại nến hiện tại).
+- Không đổi so với 1.0.
+- `reasons`: `NONE` hoặc các mã nối bằng `|`: `CHOP`, `SESSION`, `SEPARATION`, `WHIPSAW`, `EMA_TREND`, `ATR_SL`, `ROOM`, `EXTENSION`.
 
-### 5.4 SIGNAL (một dòng cho mỗi tín hiệu được vào lệnh)
+### 5.4 SIGNAL (một dòng cho mỗi tín hiệu vào lệnh)
 
-Header:
+Header (mới ở 1.1):
 ```
-signal_close_utc_ms,bar_open_server,signal_close_server,signal_close_vn,dir,mode,signal_close_price,entry_expected,entry_sim,sl_initial,tp1_expected,tp2_expected,risk_px,lots_total,lots_tp1,lots_run,risk_cash,zone_level,atr,ema_fast,ema_slow,spread_pts
+signal_close_utc_ms,bar_open_server,signal_close_server,signal_close_vn,dir,mode,signal_close_price,entry_expected,entry_sim,sl_initial,tp1_expected,tp2_expected,risk_px,qty_total_tv,qty_tp1_tv,qty_run_tv,budget_tv,risk_cash_tv,unit_risk_tv,zone_level,atr,ema_fast,ema_slow,spread_pts,mt5_size_check
 ```
 
-- `entry_expected` = close + `slip_ticks` (làm tròn tick), là giá dự kiến.
-- `entry_sim` = giá vào lệnh mô phỏng PAPER (trong GD0 bằng `entry_expected`).
-- `tp2_expected` = `trail` nếu không có mục tiêu runner cố định.
-- `signal_close_utc_ms` là **link key**.
+- `entry_expected` = `round_to_tick(close + d * slip_ticks * tv_tick_size)`, khớp Pine `planned`.
+- `entry_sim` = giá vào lệnh mô phỏng PAPER. Trong GD0 bằng `entry_expected`.
+- `sl_initial` = `f_stop(swing ± buffer, d)`.
+- `budget_tv` = `riskCashNow` = `(compound ? equity_tv : initial capital) * risk_pct / 100`.
+- `qty_total_tv` = `q` = `f_qty(budget_tv, dist)`. `qty_tp1_tv` = phần TP1, `qty_run_tv` = phần RUN. Hai phần cộng lại bằng `qty_total_tv`.
+- `unit_risk_tv` = `(dist + slip) * tv_point_value / tv_fx_rate` (Pine `unitRisk`, không có phí).
+- `risk_cash_tv` = `q * dist * tv_point_value / tv_fx_rate` (Pine `pRiskCash`).
+- `tp2_expected` = `trail` nếu không có mục tiêu RUN cố định.
+- `mt5_size_check` (chẩn đoán, **không đổi `qty`**): `OK`, `BELOW_MT5_MIN`, `ABOVE_MT5_MAX`, `NOT_MT5_STEP_MULTIPLE`, `MT5_SPEC_MISSING`.
 
 ### 5.5 LEG (một dòng khi một leg đóng)
 
-Header:
+Header (mới ở 1.1):
 ```
-signal_close_utc_ms,leg,event_bar_close_utc_ms,why,fill,leg_R
+signal_close_utc_ms,leg,event_bar_close_utc_ms,why,fill,leg_R,expected_level,fill_kind
 ```
 
 - `leg`: `TP1` hoặc `RUN`.
-- `why`: `TP1`, `SL` (leg TP1); `TP2`, `SL`, `BE/Trail` (leg RUN).
-- `fill`: giá khớp mô phỏng (PAPER heuristic, UNVERIFIED).
+- `why`: leg TP1 → `TP1` hoặc `SL`. Leg RUN → `TP2`, `SL` hoặc `BE/Trail`.
+- `fill`: **giá thoát thực tế** (mô phỏng PAPER, UNVERIFIED). Đây là nơi duy nhất giữ giá thoát thực tế của từng leg.
+- `expected_level`: mức đã dự kiến cho lần thoát. Với TP: mức TP. Với SL/BE/Trail: mức stop tại thời điểm khớp.
+- `fill_kind`: cách tạo giá khớp mô phỏng:
+  - `LIMIT_LEVEL`: chạm mức TP trong nến.
+  - `LIMIT_GAP_OPEN`: mở cửa vượt qua mức TP, khớp tại giá mở cửa.
+  - `STOP_LEVEL_SLIP`: chạm stop trong nến, khớp tại stop cộng slip bất lợi.
+  - `STOP_GAP_OPEN_SLIP`: mở cửa vượt qua stop, khớp tại giá mở cửa cộng slip bất lợi.
 
 ### 5.6 SLMOVE (một dòng khi SL được dời)
 
@@ -138,56 +142,106 @@ Header:
 signal_close_utc_ms,event_bar_close_utc_ms,old_sl,new_sl,ext_extreme
 ```
 
-- `ext_extreme`: đỉnh/đáy bất lợi nhất đã đạt (`P_ext`) tại thời điểm dời.
+- Không đổi so với 1.0.
 
 ### 5.7 POSITION (một dòng khi vị thế đóng hoàn toàn)
 
-Header:
+Header (mới ở 1.1):
 ```
-signal_close_utc_ms,dir,mode,entry_sim,sl_initial,sl_final,tp1_expected,tp1_fill,tp2_expected,tp2_fill,tp1_hit,part_why,run_why,exit_bar_close_utc_ms,R,pnl_usd,equity_paper
+signal_close_utc_ms,dir,mode,entry_sim,sl_initial,sl_final,tp1_expected,tp1_post_fill,tp1_fill,tp2_expected,tp2_post_fill,tp2_fill,tp1_hit,part_why,run_why,exit_bar_close_utc_ms,R,pnl_tv,equity_tv
 ```
 
-- `tp1_expected`, `tp2_expected`: mục tiêu đã dự kiến khi vào lệnh.
-- `tp1_fill`, `tp2_fill`: giá khớp thực tế mô phỏng; `NA` nếu leg đó không khớp TP.
-- `tp1_hit`: 1/0.
-- `R` = tổng R có trọng số theo khối lượng.
+- **Mục tiêu dự kiến** (`tp1_expected`, `tp2_expected`): mục tiêu đã tính khi vào lệnh. `tp2_expected` = `trail` nếu không có.
+- **Mục tiêu sau khi khớp** (`tp1_post_fill`, `tp2_post_fill`): mục tiêu còn hiệu lực sau khi khớp. Trong GD0 không dời mục tiêu khi khớp (entry mô phỏng = dự kiến) nên bằng `expected`. Pine có dời mục tiêu theo giá khớp thực tế. Đây là điểm đối chiếu (UNVERIFIED).
+- **Giá khớp TP** (`tp1_fill`, `tp2_fill`):
+  - `tp1_fill` có giá chỉ khi `part_why` = `TP1`. Mọi trường hợp khác là `NA` (SL, không có leg TP1, hoặc `tp1_pct` = 0).
+  - `tp2_fill` có giá chỉ khi `run_why` = `TP2`. Mọi trường hợp khác là `NA` (SL, BE/Trail, hoặc không có mục tiêu RUN).
+- `tp1_hit` = 1 khi giá đã chạm mức TP1, kể cả khi `tp1_pct` = 0 (khi đó không có leg TP1 nên `tp1_fill` = `NA`).
+- `part_why`, `run_why`: lý do đóng từng leg.
+- Giá thoát thực tế của từng leg **không** lặp lại ở POSITION. Xem `LEG.fill`.
+- `R` = tổng R có trọng số theo số lượng. `pnl_tv` và `equity_tv` tính theo đơn vị TradingView.
 
 ### 5.8 SIZE_REJECT
 
-Header:
+Header (mới ở 1.1):
 ```
-event_bar_close_utc_ms,dir,lots,dist_px,budget_usd
+event_bar_close_utc_ms,dir,qty_tv,dist_px,budget_tv,reason
 ```
 
-Ghi khi khối lượng tính được nhỏ hơn bước/lot tối thiểu.
+- `reason` = `QTY_BELOW_STEP`: `q` không đạt `q >= qtyStep - epsQ` hoặc `q <= 0`. Đây là điều kiện Pine dùng để bỏ lệnh.
 
 ### 5.9 SUMMARY (một dòng, ghi khi `OnDeinit`)
 
-Header:
+Header (mới ở 1.1):
 ```
-positions,win,loss,be,winrate_pct,sumR,net_usd,paper_equity,spread_n,spread_median_pts,spread_min_pts,spread_max_pts,spread_unit
+positions,win,loss,be,winrate_pct,sumR,net_tv,equity_tv,spread_n,spread_median_pts,spread_min_pts,spread_max_pts,spread_unit,end_state,stop_reason,first_processed_bar_utc_ms,last_processed_bar_utc_ms,processed_bars,skipped_bars,process_resets,data_gap_bars,max_data_gap_sec,data_missing_events,write_errors,run_complete,incomplete_reason
 ```
 
-- `spread_*` tính trên mọi nến đã xử lý (từ `BAR`), đơn vị `points`.
-- `winrate_pct` là tỷ lệ **theo vị thế**, không phải theo leg.
+- `spread_*` tính trên mọi nến đã xử lý, đơn vị `points`.
+- `winrate_pct` là tỷ lệ **theo vị thế**.
+- `end_state`: `FLAT` hoặc `OPEN_AT_STOP`.
+- `stop_reason`: lý do gỡ EA (`PROGRAM`, `REMOVED`, `RECOMPILE`, `CHART_CHANGE`, `CHART_CLOSE`, `PARAMETERS`, `ACCOUNT`, `TEMPLATE`, `INIT_FAILED`, `TERMINAL_CLOSE`).
+- `first_processed_bar_utc_ms`, `last_processed_bar_utc_ms`: khoảng dữ liệu thực tế đã xử lý. `NA` nếu chưa xử lý nến nào.
+- `processed_bars`: số nến đã xử lý, **bao gồm** lượt replay warmup.
+- `skipped_bars`: số nến bị bỏ qua giữa hai lần xử lý (ví dụ do mất nến). Phải bằng 0 để run hoàn chỉnh.
+- `process_resets`: số lần mất dấu nến xử lý cuối trong cửa sổ. Phải bằng 0.
+- `data_gap_bars`, `max_data_gap_sec`: số khoảng cách thời gian giữa hai nến liên tiếp lớn hơn một chu kỳ. Cuối tuần và nghỉ lễ là bình thường, nên đây chỉ là thông tin (UNVERIFIED với nguyên nhân).
+- `data_missing_events`: số lần cửa sổ dữ liệu giảm dưới `calc_bars` sau khi đã warmup.
+- `write_errors`: số lần `FileOpen`/`FileWriteString` thất bại. Phải bằng 0.
+- `run_complete`: 1 khi và chỉ khi `incomplete_reason` = `NONE`.
+- `incomplete_reason`: `NONE` hoặc các mã nối bằng `|`: `LOG_OFF`, `WARMUP_NOT_MET`, `DATA_MISSING`, `PROCESS_GAP`, `WRITE_ERROR`.
 
-## 6. Quy tắc thiếu dữ liệu
+## 6. Quy tắc dữ liệu thiếu và warmup
+
+### 6.1 Warmup (M02)
+
+- EA **không xử lý** cho đến khi `CopyRates` trả về đủ `calc_bars` nến (`>= 1500`). Đây là `warmup_requested_bars`.
+- Khi đủ, lượt xử lý đầu tiên **replay toàn bộ cửa sổ** với entry bị tắt. Mục đích là để trạng thái cắt, PrevX và SL swing được xây từ lịch sử nạp vào, không chỉ từ vài nến cuối (lỗi của 1.0).
+- Lượt replay ghi BAR từ `MinIdx`, nhưng không ghi SIGNAL và không mở vị thế.
+- `ema_*_seed_fraction_left` = `(1 - 2/(len+1))^(n-1)`: phần sai số do seed SMA còn lại ở nến cuối cửa sổ. Đây là **cận**, không phải số đo parity.
+- `start_state_position` = `FLAT` và `start_state_equity_tv` = vốn ban đầu. Đây là trạng thái bắt đầu của EA, **không phải** trạng thái Pine tại thời điểm cửa sổ bắt đầu. Đối chiếu chỉ hợp lệ khi trạng thái Pine tại đó cũng là FLAT với đúng vốn ban đầu (UNVERIFIED).
+- `MinIdx` vẫn dùng để bỏ qua các nến đầu khi ghi BAR và CANDIDATE. Khác biệt với điều kiện sẵn sàng của Pine (`bar_index > max(trendLen, slLookback + swingStr + 5)`) được ghi là điểm cần đối chiếu.
+
+### 6.2 Các tình huống khác
 
 | Tình huống | Ghi |
 |---|---|
 | ATR không hợp lệ (`<= 0`) | `atr`, `risk_atr`, `ext_atr`: `NA`. Với Entry Extension bật, nến bị `REJECT` với `EXTENSION`. |
-| EMA trend chưa đủ dữ liệu | `ema_trend`: `NA` (trong thực tế không xảy ra khi `calc_bars >= 1500`). |
-| Không có `D1` cho PDH/PDL | Mức không được thêm vào vùng cản (giống v1.0). Không ghi giá trị giả. |
-| Giá khớp không có (leg chưa đóng) | `fill` = `NA`, `tp*_fill` = `NA`. |
-| Dòng không có khóa | Không được ghi. Mỗi dòng ràng buộc với `config_id` và `run_id`. |
+| EMA trend chưa đủ dữ liệu | `ema_trend`: `NA`. Không xảy ra khi `calc_bars >= 1500`. |
+| Không có D1 cho PDH/PDL | Mức không được thêm vào vùng cản. Không ghi giá trị giả. |
+| Leg chưa đóng khi POSITION ghi | Không xảy ra trong GD0: POSITION chỉ ghi khi cả hai leg đã đóng. |
+| Mục tiêu RUN không có | `tp2_expected` = `trail`, `tp2_fill` = `NA`. |
+| Warmup chưa đủ hoặc cửa sổ bị thu hẹp | Không ghi SIGNAL. SUMMARY `run_complete` = 0 với lý do tương ứng. |
+| Mất nến xử lý | `skipped_bars` > 0 hoặc `process_resets` > 0. SUMMARY `run_complete` = 0. |
+| Ghi file thất bại | `write_errors` > 0. SUMMARY `run_complete` = 0. Nếu không mở được file khi khởi động, EA không chạy. |
 
 ## 7. Bất biến cần kiểm tra
 
-1. Mọi dòng của một file có cùng số trường với header.
-2. Mọi dòng có `config_id` đúng bằng tên file.
-3. Không có dấu phẩy trong trường giá trị (`reasons` dùng `|`).
+1. Mọi dòng của một file có cùng số trường với header (tính cả hai cột đầu).
+2. Mọi dòng có `config_id` đúng bằng tên file và `run_id` đúng bằng tên file.
+3. Không có dấu phẩy trong trường giá trị (danh sách dùng `|`).
 4. `signal_close_utc_ms` của `SIGNAL` khớp với `LEG`, `SLMOVE`, `POSITION`.
 5. Không có dòng `POSITION` mà không có `SIGNAL` tương ứng.
 6. `spread_pts` là số nguyên không âm.
+7. `tp1_fill` khác `NA` chỉ khi `part_why` = `TP1`. `tp2_fill` khác `NA` chỉ khi `run_why` = `TP2`.
+8. `qty_total_tv` = `qty_tp1_tv` + `qty_run_tv` (sai số float nhỏ).
+9. `run_complete` = 1 khi và chỉ khi `incomplete_reason` = `NONE`.
+10. `RUN_ID` chỉ gồm chữ số.
+11. META mỗi dòng đúng hai trường `key,value`.
 
-Script kiểm tra (`tools/parity.py`) chưa được viết trong task này; đây là việc của task đối chiếu sau.
+Script kiểm tra (`tools/parity.py`) nằm trên nhánh `feature/gd0-data-parity` (GD0-DATA-001). Script đó phải được cập nhật theo schema 1.1 trước khi đối chiếu dữ liệu 1.1 (xem mục 8).
+
+## 8. Thay đổi so với 1.0 (gửi Data Agent)
+
+| KIND | Thay đổi |
+|---|---|
+| META | `tick_size` → `mt5_tick_size`; `point` → `mt5_point`; `digits` → `mt5_digits`; `volume_step` → `mt5_volume_step`; `contract_size` → `mt5_contract_size`; `lot_step_used` → `tv_qty_step`; `entry_extension_on/max` → `use_ext/ext_max`. Thêm: `run_id_source`, các key `tv_*`, `mt5_volume_min/max`, key warmup, `start_state_*`, `parity_claim`, toàn bộ cấu hình. |
+| SIGNAL | `lots_total/tp1/run` → `qty_total_tv/qty_tp1_tv/qty_run_tv`; `risk_cash` → `risk_cash_tv`; thêm `budget_tv`, `unit_risk_tv`, `mt5_size_check`. |
+| LEG | Thêm `expected_level`, `fill_kind`. `fill` là giá thoát thực tế. |
+| POSITION | Thêm `tp1_post_fill`, `tp2_post_fill`. `tp1_fill`/`tp2_fill` chỉ có giá khi TP khớp (xem 5.7). `pnl_usd` → `pnl_tv`; `equity_paper` → `equity_tv`. |
+| SIZE_REJECT | `lots` → `qty_tv`; `budget_usd` → `budget_tv`; thêm `reason`. |
+| SUMMARY | `net_usd` → `net_tv`; `paper_equity` → `equity_tv`; thêm `end_state`, `stop_reason`, khoảng dữ liệu, bộ đếm mất nến, `write_errors`, `run_complete`, `incomplete_reason`. |
+
+Lưu ý với dữ liệu 1.0:
+- `tp1_fill`/`tp2_fill` của 1.0 ghi giá khớp bất kể lý do thoát, nên **không dùng được** để đánh giá khớp TP.
+- Sizing 1.0 dùng MT5 spec và `equity_paper` theo USD. Dữ liệu 1.0 **không đối chiếu được** với Pine.
