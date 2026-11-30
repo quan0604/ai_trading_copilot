@@ -1,2 +1,2 @@
-config_id,run_id,positions,win,loss,be,winrate_pct,sumR,net_usd,paper_equity,spread_n,spread_median_pts,spread_min_pts,spread_max_pts,spread_unit
-V31-A-20261127,1793600000,4,2,1,0,66.67,1.20,120.00,10120.00,9,30,20,38,points
+config_id,run_id,positions,win,loss,be,winrate_pct,sumR,net_tv,equity_tv,spread_n,spread_median_pts,spread_min_pts,spread_max_pts,spread_unit,end_state,stop_reason,first_processed_bar_utc_ms,last_processed_bar_utc_ms,processed_bars,skipped_bars,process_resets,data_gap_bars,max_data_gap_sec,data_missing_events,write_errors,run_complete,incomplete_reason
+V31-A-20261127,1793600000,3,1,2,0,33.33,0.50,10.05,10010.05,19,25,25,25,points,FLAT,PROGRAM,1793699700000,1793705100000,19,0,0,0,0,0,0,1,NONE

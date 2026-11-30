@@ -1,255 +1,192 @@
 #!/usr/bin/env python3
-"""Tao bo du lieu SYNTHETIC cho tools/parity.py. KHONG PHAI DU LIEU THAT.
+"""Sinh fixture SYNTHETIC cho tools/parity.py (GD0-DATA-002). Du lieu gia, khong phai du lieu that.
 
-Chay lai (tao lai dung cung noi dung):
-    python tests/fixtures/synthetic/make_fixtures.py
-
-Gia lap mot lan chay CONFIG V31-A-20261127 voi cac tinh huong co chu y:
-  A  khop, TP1 va RUN deu cham TP          B  khop, hai leg cham SL
-  C  chi co TV, khong co fill (NO_FILL)     D  chi co EA (EA_ONLY)
-  E  cung khoa, nguoc huong (WRONG_DIRECTION)
-  F  khop, SL ban dau lech 5.00 (vuot dung sai), TP1 lech 0.05 (trong dung sai)
-  G  khop, EA co hai dong SIGNAL cung khoa (DUPLICATE_EA)
-  H  khop, TV co hai ORDER cung khoa (DUPLICATE_TV)
-  I  ngoai cua so (sau 27/11/2026 17:00 UTC)
-  J  TV co, EA co dong SIGNAL hong (INVALID_DATA phia EA)
+Chay lai (xac dinh, lap lai duoc):  python tests/fixtures/synthetic/make_fixtures.py
+Sinh:
+  pine_audit_v311_SYNTHETIC.txt         Pine AUDIT2 v3.1.1 (META 18, POSITION 32, CONFIG_ID o cuoi)
+  pine_audit_v31_legacy_SYNTHETIC.log   Pine v3.1 (META 17, POSITION 31): chi chan doan, ket qua UNVERIFIED
+  ea_csv_SYNTHETIC/*.csv                EA 1.1: du 9 KIND, CRLF, ASCII
+  evidence_SYNTHETIC.csv                1 dong bang chung gia (HYPOTHESIS)
+Khop chuan: docs/contracts/pine_audit2_v311.md (PR #1) va docs/contracts/mt5_audit_v11.md (PR #2).
+Ky vong khi chay parity voi cua so [SYN_START, SYN_END) va CONFIG V31-A-20261127:
+  TV 5, EA 5, MATCHED 3 (A, B, F), TV_ONLY 1 (C), EA_ONLY 1 (D), WRONG_DIRECTION 1 (E), I ngoai cua so.
+  F lech SL ban dau 0.50 (vuot dung sai 0.125).
 """
 from __future__ import annotations
 
-import csv
 import datetime as dt
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-EA_DIR = os.path.join(HERE, "ea_csv_SYNTHETIC")
-PINE_LOG = os.path.join(HERE, "pine_audit_SYNTHETIC.log")
-TV_TRADES = os.path.join(HERE, "tv_list_of_trades_SYNTHETIC.csv")
-EVIDENCE = os.path.join(HERE, "evidence_SYNTHETIC.csv")
-
 CONFIG = "V31-A-20261127"
-RUN = "1793600000"          # RUN_ID gia lap, khong phai thoi diem chay that
+RUN = "1793600000"
+M5 = 300_000
+STEP = 900_000
+T0 = 1793700000000                      # khoa giao dich A (khop mau PR #1)
+SYN_START = T0 - M5                     # cua so [SYN_START, SYN_END)
+SYN_END = T0 + 6 * STEP
+AUDIT_FROM = 1793552400000
+AUDIT_TO = 1795798800000
 UTC = dt.timezone.utc
+HEADER = "# SYNTHETIC ONLY - fabricated values for schema/parser testing; not TradingView output or trading evidence."
+PLAN_ENTRY, SL0, TP1, TP2 = 4000.05, 3990.00, 4010.10, 4020.15
+FINAL_SL_TP = 4000.55
 
-
-def ms(day: int, hour: int, minute: int) -> int:
-    return int(dt.datetime(2026, 11, day, hour, minute, tzinfo=UTC).timestamp() * 1000)
-
-
-def srv(t_ms: int) -> str:        # gio server GMT+2 (gia lap mua dong)
-    return (dt.datetime.fromtimestamp(t_ms / 1000, tz=UTC) + dt.timedelta(hours=2)).strftime("%Y.%m.%d %H:%M")
-
-
-def vn(t_ms: int) -> str:         # gio Viet Nam UTC+7
-    return (dt.datetime.fromtimestamp(t_ms / 1000, tz=UTC) + dt.timedelta(hours=7)).strftime("%Y-%m-%d %H:%M")
-
-
-def iso(t_ms: int) -> str:
-    return dt.datetime.fromtimestamp(t_ms / 1000, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def f2(x: float) -> str:
-    return f"{x:.2f}"
-
-
-# Cac tinh huong. Gia tri la gia gia lap; ea_* la gia EA khi khac TV.
-CASES = [
-    dict(id="A", t=(3, 10, 0), d=1, tv=True, ea=True, entry=4000.20, sl=3990.00, tp1=4010.00, tp2=4020.00,
-         outcome="TP"),
-    dict(id="B", t=(4, 14, 0), d=-1, tv=True, ea=True, entry=3990.20, sl=4000.00, tp1=3980.00, tp2=3970.00,
-         outcome="SL"),
-    dict(id="C", t=(9, 8, 0), d=1, tv=True, ea=False, entry=4005.00, sl=3995.00, tp1=4015.00, tp2=4025.00,
-         outcome=None, no_fill=True),
-    dict(id="D", t=(12, 16, 0), d=-1, tv=False, ea=True, entry=3985.00, sl=3995.00, tp1=3975.00, tp2=3965.00,
-         outcome=None),
-    dict(id="E", t=(15, 9, 0), d=1, tv=True, ea=True, entry=4001.00, sl=3991.00, tp1=4011.00, tp2=4021.00,
-         outcome=None, no_fill=True, ea_d=-1, ea_entry=4001.00, ea_sl=4011.00, ea_tp1=3991.00, ea_tp2=3981.00),
-    dict(id="F", t=(18, 11, 0), d=1, tv=True, ea=True, entry=4002.00, sl=3992.00, tp1=4012.00, tp2=4022.00,
-         outcome="TP", ea_sl=3997.00, ea_tp1=4012.05, ea_tp1_fill=4012.05),
-    dict(id="G", t=(20, 13, 0), d=1, tv=True, ea=True, entry=4003.00, sl=3993.00, tp1=4013.00, tp2=4023.00,
-         outcome="SL", ea_dup=True),
-    dict(id="H", t=(24, 10, 0), d=-1, tv=True, ea=True, entry=3988.00, sl=3998.00, tp1=3978.00, tp2=3968.00,
-         outcome="SL", tv_dup=True),
-    dict(id="I", t=(28, 10, 0), d=-1, tv=True, ea=True, entry=3987.00, sl=3997.00, tp1=3977.00, tp2=3967.00,
-         outcome="SL"),
-    dict(id="J", t=(26, 15, 0), d=1, tv=True, ea=True, entry=4006.00, sl=3996.00, tp1=4016.00, tp2=4026.00,
-         outcome=None, ea_broken=True),
+# Kich ban. outcome: tp (ca TP1 va RUN cham TP), sl (ca hai leg SL), None (khong co vi the dong).
+SCENARIOS = [
+    dict(name="A", i=0, outcome="tp", ea_dir=1, ea_sl_shift=0.0, tv=True, ea=True, fill=True),
+    dict(name="B", i=1, outcome="sl", ea_dir=1, ea_sl_shift=0.0, tv=True, ea=True, fill=True),
+    dict(name="C", i=2, outcome=None, ea_dir=None, ea_sl_shift=0.0, tv=True, ea=False, fill=False),
+    dict(name="D", i=3, outcome=None, ea_dir=1, ea_sl_shift=0.0, tv=False, ea=True, fill=False),
+    dict(name="E", i=4, outcome=None, ea_dir=-1, ea_sl_shift=0.0, tv=True, ea=True, fill=False),
+    dict(name="F", i=5, outcome="sl", ea_dir=1, ea_sl_shift=0.50, tv=True, ea=True, fill=True),
+    dict(name="I", i=6, outcome=None, ea_dir=None, ea_sl_shift=0.0, tv=True, ea=False, fill=False),
 ]
 
+EA_HEADER = {
+    "META": ["key", "value"],
+    "BAR": ["bar_open_server", "bar_close_utc_ms", "open", "high", "low", "close", "ema_fast", "ema_slow",
+            "ema_trend", "atr", "chop", "cross_up", "cross_dn", "prev_x", "session_ok", "spread_pts"],
+    "CANDIDATE": ["signal_close_utc_ms", "bar_open_server", "dir", "result", "reasons", "close", "ema_fast",
+                  "ema_slow", "atr", "chop", "sep_atr", "risk_atr", "ext_atr", "prev_x", "spread_pts"],
+    "SIGNAL": ["signal_close_utc_ms", "bar_open_server", "signal_close_server", "signal_close_vn", "dir", "mode",
+               "signal_close_price", "entry_expected", "entry_sim", "sl_initial", "tp1_expected", "tp2_expected",
+               "risk_px", "qty_total_tv", "qty_tp1_tv", "qty_run_tv", "budget_tv", "risk_cash_tv", "unit_risk_tv",
+               "zone_level", "atr", "ema_fast", "ema_slow", "spread_pts", "mt5_size_check"],
+    "LEG": ["signal_close_utc_ms", "leg", "event_bar_close_utc_ms", "why", "fill", "leg_R", "expected_level",
+            "fill_kind"],
+    "SLMOVE": ["signal_close_utc_ms", "event_bar_close_utc_ms", "old_sl", "new_sl", "ext_extreme"],
+    "POSITION": ["signal_close_utc_ms", "dir", "mode", "entry_sim", "sl_initial", "sl_final", "tp1_expected",
+                 "tp1_post_fill", "tp1_fill", "tp2_expected", "tp2_post_fill", "tp2_fill", "tp1_hit", "part_why",
+                 "run_why", "exit_bar_close_utc_ms", "R", "pnl_tv", "equity_tv"],
+    "SIZE_REJECT": ["event_bar_close_utc_ms", "dir", "qty_tv", "dist_px", "budget_tv", "reason"],
+    "SUMMARY": ["positions", "win", "loss", "be", "winrate_pct", "sumR", "net_tv", "equity_tv", "spread_n",
+                "spread_median_pts", "spread_min_pts", "spread_max_pts", "spread_unit", "end_state", "stop_reason",
+                "first_processed_bar_utc_ms", "last_processed_bar_utc_ms", "processed_bars", "skipped_bars",
+                "process_resets", "data_gap_bars", "max_data_gap_sec", "data_missing_events", "write_errors",
+                "run_complete", "incomplete_reason"],
+}
 
-def pine_lines() -> list[str]:
-    lines = [
-        "# SYNTHETIC - khong phai du lieu that. Sinh boi make_fixtures.py.",
-        ",".join(["AUDIT2", "META", "3.1", "OANDA:XAUUSD", "5", "UTC", "USD", "0.01", "1", "0.01", "0.01",
-                  "1.0", "0", "0.00", "0.00", "10000.00", str(ms(1, 17, 0)), str(ms(27, 17, 0))]),
-        "AUDIT2,GAP,1000,1003",
-    ]
-    for c in CASES:
-        key = ms(*c["t"])
-        bar = key // 300000
-        if c["tv"]:
-            order = ["ORDER", str(key), str(bar), str(c["d"]), f2(c["entry"]), f2(c["entry"]), f2(c["sl"]),
-                     "2.0", "1.0", "1.0", "100.00", f2(c["tp1"]), f2(c["tp2"]), "5.00", "10.00", "NA", "NA",
-                     "50.00", "1.000"]
-            lines.append("AUDIT2," + ",".join(order))
-            if c.get("tv_dup"):
-                lines.append("AUDIT2," + ",".join(order))
-            if c.get("no_fill"):
-                lines.append(f"AUDIT2,NO_FILL,{key},{bar}")
-                continue
-            fill = ["FILL", str(key), str(key - 600000), f2(c["entry"]), "0.00", "2.0", "10.00", "50.00",
-                    "50.00", "100.00", "NA", f2(c["tp1"]), f2(c["tp2"])]
-            lines.append("AUDIT2," + ",".join(fill))
-            if c["outcome"] == "TP":
-                tp1_exit, tp2_exit, why1, why2 = c["tp1"], c["tp2"], "TP1", "TP2"
-                tp1_hit = "true"
-            else:
-                tp1_exit, tp2_exit, why1, why2 = c["sl"], c["sl"], "SL", "SL"
-                tp1_hit = "false"
-            leg1 = ["LEG", str(key), "1", str(key - 600000), str(key), "ENTRY", "TP1", why1, "1.0",
-                    f2(c["entry"]), f2(tp1_exit), "50.00", "0.00", "0.00", "0.00", f2(c["sl"]), f2(c["tp1"]),
-                    f2(c["tp2"])]
-            leg2 = ["LEG", str(key), "2", str(key - 600000), str(key), "ENTRY", "RUN", why2, "1.0",
-                    f2(c["entry"]), f2(tp2_exit), "50.00", "0.00", "0.00", "0.00", f2(c["sl"]), f2(c["tp1"]),
-                    f2(c["tp2"])]
-            if c["outcome"]:
-                lines.append("AUDIT2," + ",".join(leg1))
-                lines.append("AUDIT2," + ",".join(leg2))
-            pos = ["POSITION", str(key), str(key - 600000), str(key), str(c["d"]), "ENTRY", f2(c["entry"]),
-                   f2(c["entry"]), f2(c["sl"]), f2(c["sl"]), f2(c["tp1"]), f2(c["tp2"]), "2.0", "2.0", "2.0",
-                   "50.00", "50.00", "100.00", "10.00", "0.20", "10.00", "0.00", "2", "NA", "NA", "2.00",
-                   "2.00", tp1_hit, "false", "false", "0.00"]
-            lines.append("AUDIT2," + ",".join(pos))
-    lines.append("QTY_MISMATCH,1234,2.0,1.5")
+
+def utc_text(ms: int, hours: int) -> str:
+    return (dt.datetime.fromtimestamp(ms / 1000, tz=UTC) + dt.timedelta(hours=hours)).strftime("%Y.%m.%d %H:%M")
+
+
+def pine_lines(official: bool) -> list[str]:
+    lines = [HEADER]
+    version = "3.1.1" if official else "3.1"
+    cfg = [CONFIG] if official else []
+    lines.append(",".join(["AUDIT2", "META", version, "OANDA:XAUUSD", "5", "UTC", "USD", "0.01", "1", "0.01",
+                           "0.01", "0.75", "5", "0", "0", "2500", str(AUDIT_FROM), str(AUDIT_TO)] + cfg))
+    n_pos = n_legs = n_nofill = 0
+    for s in SCENARIOS:
+        key = T0 + s["i"] * STEP
+        if s["tv"]:
+            lines.append(",".join(["AUDIT2", "ORDER", str(key), "5979000", "1", "4000.00", f"{PLAN_ENTRY:.2f}",
+                                   f"{SL0:.2f}", "2.0", "1.0", "1.0", "100.00", f"{TP1:.2f}", f"{TP2:.2f}",
+                                   "5.00", "10.00", "NA", "NA", "20.20", "1.000"]))
+        if s["tv"] and s["fill"]:
+            lines.append(",".join(["AUDIT2", "FILL", str(key), str(key - 600000), f"{PLAN_ENTRY:.2f}", "0.00",
+                                   "2.0", "10.05", "20.10", "20.20", "100.00", "NA", f"{TP1:.2f}", f"{TP2:.2f}"]))
+            tp = s["outcome"] == "tp"
+            legs = [("TP1", "TP1" if tp else "SL", TP1 if tp else SL0),
+                    ("RUN", "TP2" if tp else "SL", TP2 if tp else SL0)]
+            for idx, (exit_id, why, px) in enumerate(legs):
+                n_legs += 1
+                lines.append(",".join(["AUDIT2", "LEG", str(key), str(idx), str(key - 600000), str(key), "Long",
+                                       exit_id if tp else "SL", why, "1.0", f"{PLAN_ENTRY:.2f}", f"{px:.2f}",
+                                       "10.05", "0.00", "10.05", "0.00", f"{SL0:.2f}", f"{TP1:.2f}",
+                                       f"{TP2:.2f}"]))
+            n_pos += 1
+            final_sl = FINAL_SL_TP if tp else SL0
+            lines.append(",".join(["AUDIT2", "POSITION", str(key), str(key - 600000), str(key), "1",
+                                   "4000.00", f"{PLAN_ENTRY:.2f}", f"{PLAN_ENTRY:.2f}", f"{SL0:.2f}",
+                                   f"{final_sl:.2f}", f"{TP1:.2f}", f"{TP2:.2f}", "2.0", "2.0", "2.0", "20.10",
+                                   "20.20", "100.00", "30.15" if tp else "-20.10", "1.50" if tp else "-1.00",
+                                   "30.15" if tp else "-20.10", "0.00", "2", "NA", "NA", "2.00", "2.01",
+                                   "true" if tp else "false", "false", "false", "0.00"] + cfg))
+        elif s["tv"]:
+            lines.append(",".join(["AUDIT2", "NO_FILL", str(key), "5979000"]))
+            n_nofill += 1
+    lines.append("AUDIT2,RESEARCH_SUMMARY,6,6,0,0,NONE")
+    summary = [str(n_pos), str(n_legs), "30.15", "30.15", "0", "false"] + ["0"] * 7 + [str(n_nofill), "0"]
+    lines.append("AUDIT2,SUMMARY," + ",".join(summary))
     return lines
 
 
-def ea_rows() -> dict[str, list[list[str]]]:
-    rows: dict[str, list[list[str]]] = {k: [] for k in ("META", "BAR", "SIGNAL", "POSITION", "LEG", "SUMMARY")}
-    meta = [("ea_version", "1.1.0-GD0"), ("preset", "A"), ("config_id", CONFIG), ("run_id", RUN),
-            ("symbol", "XAUUSD"), ("period", "PERIOD_M5"), ("tick_size", "0.01"), ("point", "0.01"),
-            ("digits", "2"), ("mode", "PAPER"), ("tester", "1"), ("real_trading_compiled", "0"),
-            ("external_notify_compiled", "0"), ("start_server", "2026.11.02 00:00")]
-    rows["META"] = [[k, v] for k, v in meta]
-    spreads: list[float] = []
-    for i, c in enumerate(CASES):
-        if not c["ea"]:
+def ea_kinds() -> dict[str, list[list[str]]]:
+    kinds: dict[str, list[list[str]]] = {k: [] for k in EA_HEADER}
+    kinds["META"] = [[k, v] for k, v in [
+        ("ea_version", "1.1.1-GD0"), ("run_id_source", "PO_INPUT"), ("preset", "A"), ("config_id", CONFIG),
+        ("run_id", RUN), ("symbol", "XAUUSD"), ("period", "M5"), ("mode", "PAPER"), ("tester", "1"),
+        ("start_server", utc_text(SYN_START, 2)), ("real_trading_compiled", "0"),
+        ("external_notify_compiled", "0"), ("server_tz", "GMT+2"), ("server_gmt_fixed", "0"),
+        ("mt5_point", "0.01"), ("mt5_tick_size", "0.01"), ("mt5_digits", "2"), ("tv_tick_size", "0.01"),
+        ("tv_qty_step", "0.01"), ("tv_qty_step_source", "INPUT_QTYSTEP"), ("tv_point_value", "1"),
+        ("tv_fx_rate", "1.0"), ("tv_slip_px", "0.05"), ("tv_initial_capital", "2500"),
+        ("parity_claim", "UNVERIFIED")]]
+    bars = []
+    k = SYN_START
+    while k < SYN_END:
+        bars.append([utc_text(k - M5, 2), str(k), "4000.00", "4001.00", "3999.00", "4000.50", "4000.10",
+                     "3999.90", "4000.20", "5.00", "45.00", "0", "0", "0", "1", "25"])
+        k += M5
+    kinds["BAR"] = bars
+    n_pos = 0
+    for s in SCENARIOS:
+        if not s["ea"]:
             continue
-        key = ms(*c["t"])
-        d = c.get("ea_d", c["d"])
-        entry = c.get("ea_entry", c["entry"])
-        sl = c.get("ea_sl", c["sl"])
-        tp1 = c.get("ea_tp1", c["tp1"])
-        tp2 = c.get("ea_tp2", c["tp2"])
-        sp = float(20 + 2 * i)
-        spreads.append(sp)
-        rows["BAR"].append([srv(key - 300000), str(key), "4000.00", "4001.00", "3999.00", "4000.50",
-                            "4000.10", "3999.90", "4000.20", "5.00", "45.00", "0", "0", "0", "1", f"{sp:.0f}"])
-        sig_row = [str(key), srv(key - 300000), srv(key), vn(key), str(d), "PAPER", f2(entry), f2(entry),
-                   f2(entry), f2(sl), f2(tp1), f2(tp2), "10.00", "2.00", "1.00", "1.00", "50.00", "NA",
-                   "5.00", "4000.00", "3999.00", f"{sp:.0f}"]
-        if c.get("ea_broken"):
-            sig_row = sig_row[:-1]          # thieu mot truong: dong hong, phai bi bao cao INVALID_DATA
-        rows["SIGNAL"].append(sig_row)
-        if c.get("ea_dup"):
-            rows["SIGNAL"].append(list(sig_row))
-        if c.get("ea_broken"):
-            continue
-        outcome = c["outcome"]
-        if outcome == "TP":
-            tp1_fill = c.get("ea_tp1_fill", tp1)
-            tp2_fill = tp2
-            tp1_hit, r_val, pnl = "1", "1.20", "120.00"
-            leg_rows = [[str(key), "TP1", str(key), "TP1", f2(tp1_fill), "1.00"],
-                        [str(key), "RUN", str(key), "TP2", f2(tp2_fill), "1.00"]]
-            sl_final = sl
-        elif outcome == "SL":
-            tp1_fill, tp2_fill = "NA", "NA"
-            tp1_hit, r_val, pnl = "0", "-1.00", "-50.00"
-            leg_rows = [[str(key), "TP1", str(key), "SL", f2(sl), "-1.00"],
-                        [str(key), "RUN", str(key), "SL", f2(sl), "-1.00"]]
-            sl_final = sl
-        else:
-            tp1_fill, tp2_fill = "NA", "NA"
-            tp1_hit, r_val, pnl = "0", "NA", "NA"
-            leg_rows = []
-            sl_final = sl
-        if isinstance(tp1_fill, float):
-            tp1_fill_txt = f2(tp1_fill)
-        else:
-            tp1_fill_txt = tp1_fill
-        if isinstance(tp2_fill, float):
-            tp2_fill_txt = f2(tp2_fill)
-        else:
-            tp2_fill_txt = tp2_fill
-        rows["POSITION"].append([str(key), str(d), "PAPER", f2(entry), f2(sl), f2(sl_final), f2(tp1),
-                                 tp1_fill_txt if tp1_fill_txt != "NA" else "NA", f2(tp2),
-                                 tp2_fill_txt if tp2_fill_txt != "NA" else "NA", tp1_hit,
-                                 "TP1" if outcome == "TP" else "NA", "TP2" if outcome == "TP" else "NA",
-                                 str(key + 3600000), r_val, pnl, "10000.00"])
-        for lr in leg_rows:
-            rows["LEG"].append(lr)
-    n = len(spreads)
-    rows["SUMMARY"] = [["4", "2", "1", "0", "66.67", "1.20", "120.00", "10120.00", str(n),
-                        f"{sorted(spreads)[n // 2]:.0f}", f"{min(spreads):.0f}", f"{max(spreads):.0f}", "points"]]
-    return rows
+        key = T0 + s["i"] * STEP
+        direction = s["ea_dir"]
+        sig_sl = SL0 + s["ea_sl_shift"]
+        kinds["SIGNAL"].append([str(key), utc_text(key - M5, 2), utc_text(key, 2), utc_text(key, 7),
+                                str(direction), "PAPER", f"{PLAN_ENTRY:.2f}", f"{PLAN_ENTRY:.2f}",
+                                f"{PLAN_ENTRY:.2f}", f"{sig_sl:.2f}", f"{TP1:.2f}", f"{TP2:.2f}", "10.00",
+                                "2.00", "1.00", "1.00", "50.00", "50.00", "5.00", "NA", "5.00", "4000.00",
+                                "3999.00", "25", "OK"])
+        if s["outcome"] and direction == 1 and s["fill"]:
+            n_pos += 1
+            tp = s["outcome"] == "tp"
+            kinds["LEG"].append([str(key), "TP1", str(key + M5), "TP1" if tp else "SL",
+                                 f"{TP1 if tp else SL0:.2f}", "1.00", f"{TP1:.2f}",
+                                 "LIMIT_LEVEL" if tp else "STOP_LEVEL_SLIP"])
+            kinds["LEG"].append([str(key), "RUN", str(key + 2 * M5), "TP2" if tp else "SL",
+                                 f"{TP2 if tp else SL0:.2f}", "1.00", f"{TP2:.2f}",
+                                 "LIMIT_LEVEL" if tp else "STOP_LEVEL_SLIP"])
+            kinds["POSITION"].append([
+                str(key), str(direction), "PAPER", f"{PLAN_ENTRY:.2f}", f"{SL0:.2f}",
+                f"{FINAL_SL_TP if tp else SL0:.2f}", f"{TP1:.2f}", f"{TP1:.2f}",
+                f"{TP1:.2f}" if tp else "NA", f"{TP2:.2f}", f"{TP2:.2f}",
+                f"{TP2:.2f}" if tp else "NA", "1" if tp else "0", "TP1" if tp else "SL",
+                "TP2" if tp else "SL", str(key + 2 * M5), "1.50" if tp else "-1.00",
+                "30.15" if tp else "-20.10", "10030.15"])
+    kinds["SUMMARY"] = [[
+        str(n_pos), "1", "2", "0", "33.33", "0.50", "10.05", "10010.05", str(len(bars)), "25", "25", "25",
+        "points", "FLAT", "PROGRAM", str(SYN_START), str(SYN_END - M5), str(len(bars)), "0", "0", "0", "0",
+        "0", "0", "1", "NONE"]]
+    return kinds
 
 
-def write_csv_crlf(path: str, header: list[str], rows: list[list[str]]) -> None:
-    with open(path, "w", newline="", encoding="ascii") as fh:
-        w = csv.writer(fh, lineterminator="\r\n")
-        w.writerow(header)
-        for r in rows:
-            w.writerow(r)
+def write_ea(dirpath: str) -> None:
+    os.makedirs(dirpath, exist_ok=True)
+    for kind, rows in ea_kinds().items():
+        path = os.path.join(dirpath, f"EMA920_v11_{CONFIG}_{RUN}_{kind}.csv")
+        with open(path, "w", encoding="ascii", newline="") as fh:
+            fh.write(",".join(["config_id", "run_id"] + EA_HEADER[kind]) + "\r\n")
+            for r in rows:
+                fh.write(",".join([CONFIG, RUN] + r) + "\r\n")
 
 
 def main() -> None:
-    os.makedirs(EA_DIR, exist_ok=True)
-    with open(PINE_LOG, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("\n".join(pine_lines()) + "\n")
-
-    from_ea = ea_rows()
-    headers = {
-        "META": ["key", "value"],
-        "BAR": ["bar_open_server", "bar_close_utc_ms", "open", "high", "low", "close", "ema_fast", "ema_slow",
-                "ema_trend", "atr", "chop", "cross_up", "cross_dn", "prev_x", "session_ok", "spread_pts"],
-        "SIGNAL": ["signal_close_utc_ms", "bar_open_server", "signal_close_server", "signal_close_vn", "dir",
-                   "mode", "signal_close_price", "entry_expected", "entry_sim", "sl_initial", "tp1_expected",
-                   "tp2_expected", "risk_px", "lots_total", "lots_tp1", "lots_run", "risk_cash", "zone_level",
-                   "atr", "ema_fast", "ema_slow", "spread_pts"],
-        "POSITION": ["signal_close_utc_ms", "dir", "mode", "entry_sim", "sl_initial", "sl_final", "tp1_expected",
-                     "tp1_fill", "tp2_expected", "tp2_fill", "tp1_hit", "part_why", "run_why",
-                     "exit_bar_close_utc_ms", "R", "pnl_usd", "equity_paper"],
-        "LEG": ["signal_close_utc_ms", "leg", "event_bar_close_utc_ms", "why", "fill", "leg_R"],
-        "SUMMARY": ["positions", "win", "loss", "be", "winrate_pct", "sumR", "net_usd", "paper_equity",
-                    "spread_n", "spread_median_pts", "spread_min_pts", "spread_max_pts", "spread_unit"],
-    }
-    headers["BAR"] = headers["BAR"]
-    for kind, rows in from_ea.items():
-        if kind == "META":
-            hdr = headers["META"]
-        else:
-            hdr = headers[kind]
-        full_rows = [[CONFIG, RUN] + r for r in rows]
-        write_csv_crlf(os.path.join(EA_DIR, f"EMA920_v11_{CONFIG}_{RUN}_{kind}.csv"),
-                       ["config_id", "run_id"] + hdr, full_rows)
-
-    with open(TV_TRADES, "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["Trade #", "Type", "Signal", "Date and time", "Price USD"])
-        n = 0
-        for c in CASES:
-            if not c["tv"]:
-                continue
-            key = ms(*c["t"])
-            n += 1
-            w.writerow([str(n), "Entry long" if c["d"] == 1 else "Entry short", "SYNTHETIC",
-                        vn(key), f2(c["entry"])])
-
-    with open(EVIDENCE, "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["signal_close_utc_ms", "dir", "cause", "status", "evidence"])
-        w.writerow([str(ms(9, 8, 0)), "1", "FILL", "HYPOTHESIS",
-                    "SYNTHETIC: NO_FILL logged on this bar; hypothesis not verified"])
+    with open(os.path.join(HERE, "pine_audit_v311_SYNTHETIC.txt"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(pine_lines(official=True)) + "\n")
+    with open(os.path.join(HERE, "pine_audit_v31_legacy_SYNTHETIC.log"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(pine_lines(official=False)) + "\n")
+    write_ea(os.path.join(HERE, "ea_csv_SYNTHETIC"))
+    key_c = T0 + 2 * STEP
+    with open(os.path.join(HERE, "evidence_SYNTHETIC.csv"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("signal_close_utc_ms,dir,cause,status,evidence\n")
+        fh.write(f"{key_c},1,FILL,HYPOTHESIS,SYNTHETIC NO_FILL can kiem tra mo phong khop\n")
 
 
 if __name__ == "__main__":

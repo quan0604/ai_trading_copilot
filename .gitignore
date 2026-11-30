@@ -1,39 +1,39 @@
 # ============================================================
 # .gitignore — AI Trading Copilot
-# Loại trừ: dữ liệu giao dịch thô, thông tin tài khoản,
-# credentials, token, cache, file EX4/EX5 đã compile.
-# Cho phép: source code, baseline, preset, tài liệu, changelog,
-# hồ sơ nghiệm thu và báo cáo tổng hợp đã loại thông tin riêng tư.
-# Kiểm tra bằng: git check-ignore -v <path>
+# Loai tru: du lieu giao dich tho, thong tin tai khoan,
+# credentials, token, cache, file EX4/EX5 da compile.
+# Cho phep: source code, baseline, preset, tai lieu, changelog,
+# ho so nghiem thu, va CHI fixture SYNTHETIC / bao cao SYNTHETIC.
+# Kiem tra bang: git check-ignore -v <path>
 # ============================================================
 
-# --- Dữ liệu thị trường và giao dịch thô (không commit) ---
+# --- Du lieu thi truong va giao dich tho (khong commit) ---
 data/**
 !data/**/
 !data/**/.gitkeep
 reports/**
 !reports/**/
 !reports/.gitkeep
-# Báo cáo tổng hợp đã loại thông tin riêng tư được phép commit
-!reports/summary/
-!reports/summary/**
 *.csv
-!reports/summary/**/*.csv
+# Bao cao tong hop: chi cho phep bao cao SYNTHETIC (GD0-DATA-002, D06).
+# Quy tac nay DUNG SAU *.csv vi trong .gitignore quy tac sau ghi de quy tac truoc.
+!reports/summary/SYNTHETIC_*.md
+!reports/summary/SYNTHETIC_*.csv
+!tests/fixtures/synthetic/**/*.csv
 *.xlsx
 *.xls
 *.htm
-# Fixture ẩn danh trong tests/fixtures được phép
-!tests/fixtures/**/*.csv
-!tests/fixtures/**/*.xlsx
+# Fixture SYNTHETIC trong tests/fixtures/synthetic la du lieu gia (khong phai du lieu PO)
+!tests/fixtures/synthetic/**/*.txt
 
-# --- Log và file xuất từ MT5 / TradingView ---
+# --- Log va file xuat tu MT5 / TradingView ---
 *.log
-!tests/fixtures/**/*.log
+!tests/fixtures/synthetic/**/*.log
 EMA920_v31_log.csv
 *.tmp
 *.bak
 
-# --- Tài khoản, credentials, token (mẫu cụ thể, tránh loại trừ nhầm mã nguồn) ---
+# --- Tai khoan, credentials, token (mau cu the, tranh loai tru nham ma nguon) ---
 .env
 .env.*
 *.env
@@ -57,11 +57,11 @@ config.local.*
 *account*.ini
 *login*.ini
 
-# --- File đã compile MT5 ---
+# --- File da compile MT5 ---
 *.ex4
 *.ex5
 
-# --- Cache và môi trường Python ---
+# --- Cache va moi truong Python ---
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -71,7 +71,7 @@ __pycache__/
 venv/
 .cache/
 
-# --- Editor và hệ điều hành ---
+# --- Editor va he dieu hanh ---
 .vscode/
 .idea/
 Thumbs.db

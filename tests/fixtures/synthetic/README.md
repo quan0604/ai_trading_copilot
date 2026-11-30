@@ -1,36 +1,51 @@
-# Fixture SYNTHETIC cho tools/parity.py
+# Fixture SYNTHETIC (GD0-DATA-002)
 
-> **SYNTHETIC - KHONG PHAI DU LIEU THAT.** Toan bo gia, thoi diem, RUN_ID va log trong thu muc nay do `make_fixtures.py` tao ra de kiem tra cong cu. Khong dung de ket luan ve chien luoc hay du lieu thuc.
+> **SYNTHETIC - KHONG PHAI DU LIEU THAT.** Toan bo gia tri do `make_fixtures.py` sinh ra de kiem tra
+> parser va bo doi chieu. Khong phai output TradingView, MT5, khong phai bang chung chien luoc.
+> Khong chua so tai khoan, token, chat ID, MetaQuotes ID hay duong dan ca nhan.
 
-## Noi dung
+## Thanh phan
 
-| File | Vai tro |
-|---|---|
-| `make_fixtures.py` | Sinh lai toan bo fixture (xac dinh, lap lai duoc) |
-| `pine_audit_SYNTHETIC.log` | Mo phong log Pine Logs (dong AUDIT2 theo so truong cua baseline v3.1) |
-| `ea_csv_SYNTHETIC/EMA920_v11_V31-A-20261127_1793600000_<KIND>.csv` | Mo phong file EA v1.1 theo `docs/contracts/mt5_audit_v11.md`. RUN_ID gia lap |
-| `tv_list_of_trades_SYNTHETIC.csv` | Mo phong List of trades. Dinh dang cot la gia dinh, chua xac minh voi file xuat that |
-| `evidence_SYNTHETIC.csv` | Mot dong bang chung gia (HYPOTHESIS, khong phai CONFIRMED) |
-
-## Tinh huong gia lap
-
-| Ma | Tinh huong | Ket qua mong doi |
+| File | Noi dung | Chuan |
 |---|---|---|
-| A | Khop, TP1 va RUN deu cham TP | MATCHED |
-| B | Khop, hai leg cham SL | MATCHED |
-| C | Chi co TV, co NO_FILL | TV_ONLY |
-| D | Chi co EA | EA_ONLY |
-| E | Cung khoa, nguoc huong | WRONG_DIRECTION |
-| F | Khop, SL lech 5.00 (vuot dung sai), TP1 lech 0.05 | MATCHED, 1 vuot dung sai |
-| G | EA co hai SIGNAL cung khoa | MATCHED + DUPLICATE_EA |
-| H | TV co hai ORDER cung khoa | MATCHED + DUPLICATE_TV |
-| I | Ngoai cua so (sau 27/11/2026 17:00 UTC) | Loai khoi so khop, duoc dem o "Ngoai cua so" |
-| J | TV co, dong SIGNAL cua EA bi hong | TV_ONLY + INVALID_DATA |
+| `pine_audit_v311_SYNTHETIC.txt` | Log Pine AUDIT2 v3.1.1: META 18 token, POSITION 32 token, CONFIG_ID o cuoi | PR #1 `docs/contracts/pine_audit2_v311.md` |
+| `pine_audit_v31_legacy_SYNTHETIC.log` | Log Pine v3.1 (META 17, POSITION 31, khong CONFIG_ID). Chi de chan doan | Ket qua bat buoc la UNVERIFIED |
+| `ea_csv_SYNTHETIC/*.csv` | EA 1.1, du 9 KIND, CRLF, ASCII, moi dong co `config_id,run_id` | PR #2 `docs/contracts/mt5_audit_v11.md` |
+| `evidence_SYNTHETIC.csv` | 1 dong bang chung (HYPOTHESIS) cho khoa C | Cot: signal_close_utc_ms,dir,cause,status,evidence |
+| `make_fixtures.py` | Sinh lai toan bo fixture (xac dinh, chay lai duoc) | |
 
-Pine log con co mot dong GAP va mot canh bao QTY_MISMATCH (khong bat dau bang AUDIT2) de kiem tra viec dem canh bao.
+Cua so kiem tra: `--from 1793699700000 --to 1793705400000` (epoch ms, bao gom - loai tru).
+CONFIG_ID: `V31-A-20261127`. RUN_ID EA: `1793600000`.
+
+## Kich ban
+
+Khoa = `signal_close_utc_ms` (moc dong nen M5, UTC). Huong: 1 long, -1 short.
+
+| Kich ban | Khoa (UTC) | TV (ORDER) | EA (SIGNAL) | Ket qua ky vong |
+|---|---|---|---|---|
+| A | 2026-11-03 10:00 | co, co FILL, ket thuc TP | co | MATCHED, ca hai leg TP |
+| B | 2026-11-03 10:15 | co, co FILL, ket thuc SL | co | MATCHED, ca hai leg SL (khong duoc doc la TP) |
+| C | 2026-11-03 10:30 | co, NO_FILL | khong | TV_ONLY |
+| D | 2026-11-03 10:45 | khong | co | EA_ONLY |
+| E | 2026-11-03 11:00 | co, NO_FILL, long (1) | co, short (-1) | WRONG_DIRECTION (dem trong ca hai tong, khong MATCHED) |
+| F | 2026-11-03 11:15 | co, co FILL, ket thuc SL | co, SL ban dau lech +0.50 | MATCHED; muc sl_initial vuot dung sai 0.125 |
+| I | 2026-11-03 11:30 | co, NO_FILL | khong | Ngoai cua so (khoa = moc loai tru) |
+
+Ket qua ky vong khi chay voi CONFIG `V31-A-20261127` va cua so tren:
+
+- TV 5, EA 5, MATCHED 3 (A, B, F), TV_ONLY 1 (C), EA_ONLY 1 (D), WRONG_DIRECTION 1 (E), I ngoai cua so.
+- Jaccard 3/7 = 42.86%; ket luan `THRESHOLD_NOT_MET`.
+- Dung sai gia 0.125 (0.5 x trung vi spread 0.25). Muc `sl_initial` vuot dung sai 1 lan (F, lech 0.50).
+- Doi chieu SUMMARY: `fillMismatches` = 3 khop 3 dong NO_FILL (C, E, I), tinh ca dong ngoai cua so
+  vi SUMMARY la cua ca lan chay.
+- Log v3.1 (legacy) cho cung so dem nhung ket luan `UNVERIFIED`.
 
 ## Chay lai
 
 ```powershell
-python tests\fixtures\synthetic\make_fixtures.py
+python tests/fixtures/synthetic/make_fixtures.py
+python -m unittest discover -s tests -v
 ```
+
+`make_fixtures.py` ghi de cac file tren. Khong sua tay file SYNTHETIC; neu can thay doi kich ban,
+sua `SCENARIOS` trong `make_fixtures.py`, chay lai, va cap nhat bang o tren va test trong `tests/`.
