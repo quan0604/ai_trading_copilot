@@ -2,6 +2,21 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [GD0-QUANT-002] 2026-11-30 — Pine Compile Hotfix
+
+### Đổi
+- `src/pine/EMA_9_20_Cross_Pro_v3.1.1.pine` — bỏ một dấu `)` thừa sau `configId` ở dòng AUDIT2,META và một dấu `)` thừa sau `configId` ở dòng AUDIT2,POSITION. Không đổi logic giao dịch, preset/CONFIG_ID, schema AUDIT2 hoặc baseline.
+- `docs/reviews/GD0-QUANT-002_handover.md` — ghi lại diff, kiểm tra delimiter/qualifier, baseline SHA-256 và compile status chờ PO.
+- Rà soát tĩnh delimiter trên toàn file: trước sửa có dấu `)` unmatched tại 520 và 645; sau sửa không còn delimiter mất cân bằng. Qualifier giữ `//@version=6`. TradingView compile thực tế vẫn chờ PO.
+
+### SHA-256 file Pine trước/sau
+
+| Nội dung được hash | Trước | Sau |
+|---|---|---|
+| Bản trong worktree Windows (CRLF) | `d59fcd5adcf2f8005074a03e2bdfe19b480705f82298db636bbea965332ae682` | `de6476d3c5d7b38003eebecf399266039bd36c6028d973e1f6d53e2e9c1b7ea2` |
+| Nội dung chuẩn hóa trong Git / RAW (LF) | `29a4c7fc3d366aa27944ee6685753a7472c118f01ed2de3d946877d96e7911c9` | `a920f7d7945ac94788a85b77761c3af975d14a3c20e866811dbbf9ffd88a7b12` |
+| `docs/reviews/GD0-QUANT-002_handover.md` | — | `c21bf8fa3b6dd4ff1949ab9f2362ac9fd3ec7095e6a0aca4b3ad5ca004aa729f` |
+
 ## [GD0-INIT-002] 2026-11-30 — Xác minh và đóng băng baseline
 
 ### Thêm

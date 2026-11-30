@@ -517,7 +517,7 @@ f_audit(int t) => auditLog and t >= auditFrom and t < auditTo
 f_fields(array<string> fields) => "AUDIT2," + array.join(fields, ",")
 f_emit(array<string> fields) => log.info(f_fields(fields))
 if barstate.isfirst and auditLog
-    f_emit(array.from("META", "3.1.1", syminfo.tickerid, timeframe.period, syminfo.timezone, syminfo.currency, f_txt(syminfo.mintick), f_txt(syminfo.pointvalue), f_txt(syminfo.mincontract), f_txt(qtyStep), f_txt(riskPct), str.tostring(modelSlipTicks), f_txt(extraStopPx), f_txt(feeReserve), f_txt(strategy.initial_capital), str.tostring(auditFrom), str.tostring(auditTo), configId)))
+    f_emit(array.from("META", "3.1.1", syminfo.tickerid, timeframe.period, syminfo.timezone, syminfo.currency, f_txt(syminfo.mintick), f_txt(syminfo.pointvalue), f_txt(syminfo.mincontract), f_txt(qtyStep), f_txt(riskPct), str.tostring(modelSlipTicks), f_txt(extraStopPx), f_txt(feeReserve), f_txt(strategy.initial_capital), str.tostring(auditFrom), str.tostring(auditTo), configId))
 if barstate.isfirst and auditLog
     f_emit(array.from("RESEARCH_CONFIG", rStructure, str.tostring(rPivot), str.tostring(rAge), rSlopeMode, str.tostring(rSlopeN), f_txt(rSlopeMin), str.tostring(rUseTrendSlope), str.tostring(rTrendN), str.tostring(rUseExt), f_txt(rExtMax), str.tostring(rUseMom), f_txt(rBodyMin), f_txt(rCloseMin), str.tostring(rUseDI), rReMode, str.tostring(rCooldown), str.tostring(rReLookback), str.tostring(useSep), f_txt(sepMin), str.tostring(useWhip), str.tostring(maxPrevX), str.tostring(whipLen), str.tostring(useRoom), f_txt(minRoomR), f_txt(maxSLATR)))
 float epsQ = math.max(nz(qtyStep) * 1e-6, 1e-10)
@@ -642,7 +642,7 @@ if inPos and pFilled and strategy.position_size == 0 and bar_index > pBar and ba
     if -pnl > pBudget + 1e-7
         stOverLoss += 1
     if pAudit
-        f_emit(array.from("POSITION", str.tostring(pKey), str.tostring(pEntryTime), str.tostring(pExitTime), str.tostring(pDir), f_txt(pSignal), f_txt(pPlanEntry), f_txt(pEntry), f_txt(pSL0), f_txt(pSL), f_txt(pTP1), f_txt(pRunTP), f_txt(pPlanQty), f_txt(pQty0), f_txt(pLegQty), f_txt(pRiskCash), f_txt(pAllIn), f_txt(pBudget), f_txt(pnl), f_txt(r), f_txt(pLegProfit), f_txt(pLegFee), str.tostring(pLegN), f_txt(pRoom), f_txt(pRoomFillRef), f_txt(pPlanRisk / pATR), f_txt(pRisk / pATR), str.tostring(pTP1Hit), str.tostring(pNoSplit), str.tostring(pRecovery), f_txt(stClosedDelta), configId)))
+        f_emit(array.from("POSITION", str.tostring(pKey), str.tostring(pEntryTime), str.tostring(pExitTime), str.tostring(pDir), f_txt(pSignal), f_txt(pPlanEntry), f_txt(pEntry), f_txt(pSL0), f_txt(pSL), f_txt(pTP1), f_txt(pRunTP), f_txt(pPlanQty), f_txt(pQty0), f_txt(pLegQty), f_txt(pRiskCash), f_txt(pAllIn), f_txt(pBudget), f_txt(pnl), f_txt(r), f_txt(pLegProfit), f_txt(pLegFee), str.tostring(pLegN), f_txt(pRoom), f_txt(pRoomFillRef), f_txt(pPlanRisk / pATR), f_txt(pRisk / pATR), str.tostring(pTP1Hit), str.tostring(pNoSplit), str.tostring(pRecovery), f_txt(stClosedDelta), configId))
     strategy.cancel_all()
     inPos := false
     pFilled := false
