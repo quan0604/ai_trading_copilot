@@ -8,8 +8,8 @@
 - **Git remote:** `https://github.com/quan0604/ai_trading_copilot.git`
 - **Branch:** `feature/gd0-quant-preset`
 - **Base commit:** `4765926ff2b42bf54473a3d1406a2b969ca8b582`
-- **Implementation commit SHA:** pending commit
-- **Draft PR:** pending push and creation
+- **Implementation commit SHA:** `b36f332364e1195785258710e1b6df8d5adbfb3a`
+- **Draft PR:** [#1 — GD0-QUANT-001: Pine v3.1.1 preset freeze](https://github.com/quan0604/ai_trading_copilot/pull/1), target `main`
 
 ## Deliverables
 
@@ -31,7 +31,7 @@
 | Strategy Properties khớp JSON | PASS — kiểm tra khai báo | Capital, pyramiding, fill on close, slippage, commission, calc on every tick và bar magnifier giữ đúng cấu hình JSON. |
 | Kiểu và qualifier Pine v6 | PASS — review tĩnh; compile UNVERIFIED | Resolver chỉ kết hợp literal với input; Pine v6 cho phép qualifier input ở các đối số tương ứng. Chưa chạy TradingView compiler. |
 | Baseline nguyên vẹn | PASS — SHA-256 | Pine, MQL5 và JSON khớp các hash tại `baseline/SHA256SUMS.txt`; không sửa file baseline. |
-| Commit và Draft PR | Đang hoàn tất | Sẽ điền SHA và PR sau khi commit/push. |
+| Commit và Draft PR | PASS | Commit `b36f332364e1195785258710e1b6df8d5adbfb3a`; Draft PR #1 về `main`, chưa merge. |
 
 ## Diff review
 
@@ -74,4 +74,4 @@ Ngày 2026-11-30; thay đổi chỉ trên `feature/gd0-quant-preset`; lý do: đ
 
 ## Git status tại bàn giao
 
-Sẽ cập nhật sau khi commit/push. Không staged/commit các file chưa track trong workspace chính `C:\AI Trading Copilot`; task làm trong worktree branch được giao.
+Mã nguồn triển khai ở commit `b36f332364e1195785258710e1b6df8d5adbfb3a`; handover cuối nằm ở commit tiếp theo trên cùng branch. Draft PR #1 theo dõi branch remote; sau push, worktree sạch. Không staged/commit các file chưa track trong workspace chính `C:\AI Trading Copilot`.
