@@ -1,4 +1,4 @@
-"""Tro giup dung chung cho unit test parity (GD0-DATA-002, R2). Du lieu gia, SYNTHETIC.
+"""Tro giup dung chung cho unit test parity (GD0-DATA-003, R3). Du lieu gia, SYNTHETIC.
 
 Dong Pine theo schema PR #1 (Pine v3.1.1: META 18 token, POSITION 32 token) va EA theo PR #2 (EA 1.1).
 Moi gia tri la gia dinh cho test; khong phai du lieu that cua PO.
@@ -65,8 +65,8 @@ def pine_order_line(key: int, d: int = 1, entry: float = ENTRY, sl: float = SL, 
 
 
 def pine_fill_line(key: int, entry: float = ENTRY, tp1_after: float | None = TP1,
-                   tp2_after: float | None = TP2) -> str:
-    f = ["FILL", str(key), str(key - 600_000), f"{entry:.2f}", "0.00", "2.0", "10.05", "20.10", "20.20",
+                   tp2_after: float | None = TP2, fill_delta: float = 0.0) -> str:
+    f = ["FILL", str(key), str(key - 600_000), f"{entry:.2f}", f"{fill_delta:.2f}", "2.0", "10.05", "20.10", "20.20",
          "100.00", "NA", _px(tp1_after), _px(tp2_after)]
     return "AUDIT2," + ",".join(f)
 
@@ -90,8 +90,12 @@ def pine_position_line(key: int, d: int = 1, sl: float = SL, sl_final: float = 4
     return "AUDIT2," + ",".join(f)
 
 
-def pine_summary_line(n_pos: int, n_legs: int, fill_mismatch: int = 0) -> str:
-    f = ["SUMMARY", str(n_pos), str(n_legs), "30.15", "30.15", "0", "false"] + ["0"] * 7 + [str(fill_mismatch), "0"]
+def pine_summary_line(n_pos: int, n_legs: int, rejected_orders: int = 0,
+                      fill_mismatches: int = 0, qty_mismatches: int = 0) -> str:
+    # Pine v3.1.1 SUMMARY: indices 6..9 are counters before rejectedOrders;
+    # SIZE_REJECT is not a SUMMARY counter.
+    f = (["SUMMARY", str(n_pos), str(n_legs), "30.15", "30.15", "0", "false"]
+         + ["0"] * 4 + [str(rejected_orders), "0", "0", str(fill_mismatches), str(qty_mismatches)])
     return "AUDIT2," + ",".join(f)
 
 
@@ -108,8 +112,13 @@ def pine_complete(lines: list[str], config: str | None = CONFIG, version: str = 
     n_pos = sum(1 for x in lines if x.startswith("AUDIT2,POSITION,"))
     n_legs = sum(1 for x in lines if x.startswith("AUDIT2,LEG,"))
     n_nf = sum(1 for x in lines if x.startswith("AUDIT2,NO_FILL,"))
+    n_fill_mismatch = sum(1 for x in lines if x.startswith("AUDIT2,FILL,")
+                          and abs(float(x.split(",")[5])) > 0.001)
+    n_qty_mismatch = sum(1 for x in lines if x.startswith("QTY_MISMATCH,"))
     return [pine_meta_line(config=config, version=version)] + list(lines) + [
-        pine_research_line(), pine_summary_line(n_pos, n_legs, n_nf)]
+        pine_research_line(), pine_summary_line(n_pos, n_legs, rejected_orders=n_nf,
+                                                fill_mismatches=n_fill_mismatch,
+                                                qty_mismatches=n_qty_mismatch)]
 
 
 # ----------------------------------------------------------------------------
@@ -126,6 +135,11 @@ def ea_signal(key: int, d: int = 1, entry: float = ENTRY, sl: float = SL, tp1: f
 def ea_bar(key: int, spread: int | str = 25) -> list[str]:
     return [utc(key - M5, 2), str(key), "4000.00", "4001.00", "3999.00", "4000.50", "4000.10", "3999.90",
             "4000.20", "5.00", "45.00", "0", "0", "0", "1", str(spread)]
+
+
+def ea_candidate(key: int, prev_x: int | str = 0) -> list[str]:
+    return [str(key), utc(key - M5, 2), "Long", "REJECT", "WHIPSAW", "4000.50", "4000.10",
+            "3999.90", "5.00", "45.00", "0.2", "1.0", "0.1", str(prev_x), "25"]
 
 
 def ea_position(key: int, d: int = 1, sl_final: float = 4000.55, tp1_fill: str = "NA", tp2_fill: str = "NA",
@@ -150,6 +164,16 @@ def ea_meta(overrides: dict[str, str] | None = None, drop: tuple[str, ...] = ())
         "server_tz": "GMT+2", "server_gmt_fixed": "0", "mt5_point": "0.01", "mt5_tick_size": "0.01",
         "mt5_digits": "2", "tv_tick_size": "0.01", "tv_qty_step": "0.01", "tv_qty_step_source": "INPUT_QTYSTEP",
         "tv_point_value": "1", "tv_fx_rate": "1.0", "tv_slip_px": "0.05", "tv_initial_capital": "2500",
+        "risk_pct": "0.75", "slip_ticks": "5",
+        "warmup_requested_bars": "1500", "warmup_received_bars": "1500", "warmup_status": "READY",
+        "warmup_first_bar_server": utc(WIN_START - 1500 * M5, 2),
+        "warmup_first_bar_close_utc_ms": str(WIN_START - 1500 * M5),
+        "warmup_last_bar_server": utc(WIN_START - M5, 2),
+        "warmup_last_bar_close_utc_ms": str(WIN_START - M5), "indicator_min_idx": "100",
+        "ema_fast_seed_fraction_left": "0.000001", "ema_slow_seed_fraction_left": "0.000001",
+        "ema_trend_seed_fraction_left": "0.000001",
+        "warmup_replay_mode": "REPLAY_NO_ENTRY", "start_state_position": "FLAT",
+        "start_state_equity_tv": "2500", "start_state_note": "EA start is not Pine window state",
         "parity_claim": "UNVERIFIED",
     }
     base.update(overrides or {})
@@ -157,9 +181,12 @@ def ea_meta(overrides: dict[str, str] | None = None, drop: tuple[str, ...] = ())
 
 
 def ea_summary(n_bars: int = 2, median: str = "25", mn: str = "25", mx: str = "25", unit: str = "points",
-               run_complete: str = "1", incomplete: str = "NONE", n_pos: int = 0) -> list[str]:
+               run_complete: str = "1", incomplete: str = "NONE", n_pos: int = 0,
+               end_state: str = "FLAT", data_gap_bars: int = 0,
+               processed_bars: int | None = None) -> list[str]:
     return [str(n_pos), "0", "0", "0", "0.00", "0.00", "0.00", "10000.00", str(n_bars), median, mn, mx, unit,
-            "FLAT", "PROGRAM", str(WIN_START), str(WIN_END - M5), str(n_bars), "0", "0", "0", "0", "0", "0",
+            end_state, "PROGRAM", str(WIN_START), str(WIN_END - M5), str(processed_bars if processed_bars is not None else n_bars),
+            "0", "0", str(data_gap_bars), "0", "0", "0",
             run_complete, incomplete]
 
 
@@ -176,6 +203,7 @@ def ea_kinds(sig=(), pos=(), legs=(), bars=None, meta=None, summary=None) -> dic
     kinds["SIGNAL"] = [list(r) for r in sig]
     kinds["POSITION"] = [list(r) for r in pos]
     kinds["LEG"] = [list(r) for r in legs]
+    kinds["CANDIDATE"] = []
     kinds["SUMMARY"] = [summary if summary is not None else ea_summary(n_bars=len(kinds["BAR"]))]
     return kinds
 

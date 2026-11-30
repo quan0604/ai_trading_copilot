@@ -1,4 +1,4 @@
-"""Pine AUDIT2: doc log, gan FILL/LEG/POSITION vao ORDER, kiem tra completeness (GD0-DATA-002).
+"""Pine AUDIT2: doc log, gan FILL/LEG/POSITION vao ORDER, kiem tra completeness (GD0-DATA-003).
 
 Ban v3.1.1 la chinh thuc (CONFIG_ID o cuoi META va POSITION). Ban v3.1 chi de chan doan: moi ket qua
 duoc danh dau UNVERIFIED va CONFIG_ID KHONG duoc lay tu tham so dong lenh de thay the.
@@ -32,6 +32,7 @@ class PineData:
     other_kinds: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     refs: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))  # GAP, NO_FILL, ...
     invalid: list[Invalid] = field(default_factory=list)
+    unverified: list[str] = field(default_factory=list)
 
     @property
     def official(self) -> bool:
@@ -62,7 +63,7 @@ def load_pine(path: str) -> PineData:
     metas = [(r, b, line) for r, b, line in records if b[0] == "META"]
     data.meta_count = len(metas)
     if not metas:
-        data.invalid.append(Invalid("PINE", path, "thieu dong AUDIT2,META (log bi cat hoac sai file)"))
+        data.unverified.append("thieu dong AUDIT2,META; khong the xac dinh version/config hoac pham vi log")
         version = ""
     else:
         version = metas[0][1][1].strip() if len(metas[0][1]) > 1 else ""
@@ -70,6 +71,12 @@ def load_pine(path: str) -> PineData:
             data.invalid.append(Invalid("PINE", metas[0][0],
                                         f"phien ban Pine '{version[:16]}' khong duoc ho tro"))
     data.version = version
+    if not metas:
+        # Without META the version/schema is unknown. Do not parse records against
+        # a guessed v3.1/v3.1.1 layout; retain only the fact that rows were seen.
+        for _, body, _ in records:
+            data.other_kinds[body[0]] += 1
+        return data
     specs = pine_specs(official=version == PINE_OFFICIAL)
 
     if len(metas) > 1:
@@ -104,9 +111,10 @@ def load_pine(path: str) -> PineData:
                                            "pbar": v["pBar"], "signal_close": v["signalClose"],
                                            "planned_entry": v["plannedEntry"], "sl_initial": v["initialSL"],
                                            "tp1": v["TP1"], "tp2": v["runnerTP"], "atr": v["ATR"],
-                                           "qty_planned": v["plannedQty"]}))
+                                           "qty_planned": v["plannedQty"], "fx_rate": v["FXRate"]}))
             elif kind == "FILL":
                 data.fills[v["pKey"]].append({"ref": ref, "actual_entry": v["actualEntry"],
+                                              "fill_delta": v["fillDelta"],
                                               "tp1_after": v["TP1AfterFill"],
                                               "tp2_after": v["runnerTPAfterFill"]})
             elif kind == "LEG":
@@ -118,6 +126,7 @@ def load_pine(path: str) -> PineData:
             elif kind == "POSITION":
                 data.positions[v["pKey"]].append({
                     "ref": ref, "sl_initial": v["initialSL"], "sl_final": v["finalSL"],
+                    "exit_time": v["exitTime"],
                     "tp1_hit": v["TP1Hit"], "config": v.get("CONFIG_ID"),
                     "net_pnl": v["netPnL"], "leg_count": v["legCount"]})
             elif kind == "SUMMARY":
@@ -140,7 +149,7 @@ def attach_pine(p: PineData, config_id: str) -> list[Invalid]:
         for key in list(table):
             if key not in order_keys:
                 for item in table.pop(key):
-                    inv.append(Invalid("PINE", item["ref"], f"{kind} mo coi: khong co ORDER cho khoa {key}"))
+                    p.unverified.append(f"{kind} khong co ORDER cho pKey {key}; co the do log thieu/cat")
 
     if p.official:
         for key in list(p.positions):
@@ -165,7 +174,7 @@ def attach_pine(p: PineData, config_id: str) -> list[Invalid]:
     for key in list(p.positions):
         if not p.legs.get(key):
             for item in p.positions.pop(key):
-                inv.append(Invalid("PINE", item["ref"], f"POSITION khong co LEG nao cho khoa {key}"))
+                p.unverified.append(f"POSITION pKey {key} khong co LEG trong log; khong the chung minh completeness")
 
     for o in p.orders:
         fills = p.fills.get(o.key)
@@ -192,7 +201,7 @@ def pine_checks(p: PineData, config_id: str, start_ms: int, end_ms: int
                 ) -> tuple[list[CheckRow], list[Invalid], list[str]]:
     rows: list[CheckRow] = []
     inv: list[Invalid] = []
-    unv: list[str] = []
+    unv: list[str] = list(p.unverified)
 
     def add(name: str, status: str, detail: str) -> None:
         rows.append(CheckRow("PINE", name, status, detail))
@@ -205,7 +214,7 @@ def pine_checks(p: PineData, config_id: str, start_ms: int, end_ms: int
         if n == 1:
             add(name, "OK", "1 dong")
         elif n == 0:
-            add(name, "INVALID", "thieu (log bi cat)")
+            add(name, "UNVERIFIED", "khong co; co the log chua day du hoac Pine chua phat record")
         else:
             add(name, "INVALID", f"{n} dong")
 
@@ -213,13 +222,15 @@ def pine_checks(p: PineData, config_id: str, start_ms: int, end_ms: int
         add("phien ban", "OK", "3.1.1 (chinh thuc)")
     elif p.version == PINE_LEGACY:
         add("phien ban", "UNVERIFIED", "3.1 la ban chan doan: khong co CONFIG_ID, ket qua khong xac nhan")
+    elif not p.version:
+        add("phien ban", "UNVERIFIED", "khong co META de xac dinh version")
     else:
         add("phien ban", "INVALID", f"'{p.version[:16] or 'khong co'}' khong duoc ho tro")
 
     if p.meta_count == 1:
         add("META duy nhat", "OK", "1 dong")
     elif p.meta_count == 0:
-        add("META duy nhat", "INVALID", "thieu dong META")
+        add("META duy nhat", "UNVERIFIED", "thieu dong META")
     else:
         add("META duy nhat", "INVALID", f"{p.meta_count} dong META (log tron hoac lap)")
 
@@ -241,13 +252,17 @@ def pine_checks(p: PineData, config_id: str, start_ms: int, end_ms: int
             add("audit window", "OK", "cua so phan tich nam trong audit window")
         else:
             add("audit window", "UNVERIFIED", "cua so phan tich nam ngoai audit window [auditFrom, auditTo)")
+        add("Pine start state tai auditFrom", "UNVERIFIED",
+            "META/SUMMARY khong ghi snapshot vi the/equity tai auditFrom; can PO xac nhan vi the mo truoc cua so")
+        add("Pine export completeness", "UNVERIFIED",
+            "SUMMARY la bo dem toan chart history, khong co sentinel/chot so dong de chung minh log export khong bi cat")
 
     expect_one("RESEARCH_SUMMARY", p.research_summary_count)
     expect_one("SUMMARY", len(p.summaries))
 
     gaps = len(p.refs["GAP"])
-    add("GAP (thieu chi tiet leg)", "OK" if gaps == 0 else "INVALID",
-        "khong co" if gaps == 0 else f"{gaps} dong: log thieu chi tiet leg")
+    add("GAP (thieu chi tiet leg)", "OK" if gaps == 0 else "UNVERIFIED",
+        "khong co canh bao GAP" if gaps == 0 else f"{gaps} dong: Pine bo qua mot so chi tiet leg")
 
     for name in ("NO_FILL", "SIZE_REJECT", "QTY_MISMATCH", "RECOVERY"):
         rows.append(CheckRow("PINE", f"so dong {name}", "INFO", str(len(p.refs[name]))))
@@ -257,25 +272,54 @@ def pine_checks(p: PineData, config_id: str, start_ms: int, end_ms: int
 
     if len(p.summaries) == 1:
         s = p.summaries[0]
-        n_pos = sum(len(v) for v in p.positions.values())
-        n_legs = sum(len(v) for v in p.legs.values())
-        add("SUMMARY.closedPositions = so POSITION",
-            "OK" if s["closedPositions"] == n_pos else "INVALID",
-            f"SUMMARY {s['closedPositions']}, log co {n_pos}")
-        if s["strategyClosedTrades"] != n_legs:
-            add("SUMMARY.strategyClosedTrades = so LEG", "UNVERIFIED",
-                f"SUMMARY {s['strategyClosedTrades']}, log co {n_legs} LEG thuoc vi the")
+        audit_from = meta.get("auditFrom")
+        audit_to = meta.get("auditTo")
+        if audit_from is not None and audit_to is not None and audit_from < audit_to:
+            n_pos_window = sum(len(v) for k, v in p.positions.items() if audit_from <= k < audit_to)
+            n_leg_window = sum(len(v) for k, v in p.legs.items() if audit_from <= k < audit_to)
+            n_close_after_to = sum(1 for k, vals in p.positions.items() if audit_from <= k < audit_to
+                                   for v in vals if v["exit_time"] >= audit_to)
+            rows.append(CheckRow("PINE", "SUMMARY scope", "INFO",
+                                 f"closedPositions={s['closedPositions']} va strategyClosedTrades={s['strategyClosedTrades']} la toan chart history; "
+                                 f"POSITION/LEG co pKey trong audit window lan luot {n_pos_window}/{n_leg_window}; "
+                                 "khong doi chieu bang nhau"))
+            rows.append(CheckRow("PINE", "POSITION dong sau auditTo", "INFO",
+                                 f"{n_close_after_to} POSITION co pKey trong audit window nhung exitTime >= auditTo"))
         else:
-            add("SUMMARY.strategyClosedTrades = so LEG", "OK", f"{n_legs} = {n_legs}")
-        for label, field_name, refs_kind in (
-                ("rejectedOrders vs SIZE_REJECT", "rejectedOrders", "SIZE_REJECT"),
-                ("fillMismatches vs NO_FILL", "fillMismatches", "NO_FILL"),
-                ("qtyMismatches vs QTY_MISMATCH", "qtyMismatches", "QTY_MISMATCH")):
-            n = len(p.refs[refs_kind])
-            if s[field_name] != n:
-                add(f"SUMMARY {label}", "UNVERIFIED", f"SUMMARY {s[field_name]}, log co {n} dong")
+            add("SUMMARY scope", "UNVERIFIED", "META auditFrom/auditTo khong hop le; khong tinh duoc record theo cua so")
+            add("POSITION dong sau auditTo", "UNVERIFIED", "thieu auditTo hop le de xac dinh vi the dong muon")
+        rows.append(CheckRow("PINE", "vi the mo truoc auditFrom", "UNVERIFIED",
+                             "khong the dem tu META/SUMMARY; Pine khong phat snapshot state tai auditFrom"))
+
+        # Source semantics: rejectedOrders=stRejected (NO_FILL); fillMismatches=stMismatch
+        # (actual-entry deviation vs planned); qtyMismatches=stQtyMismatch. SIZE_REJECT is separate.
+        n_no_fill = len(p.refs["NO_FILL"])
+        if s["rejectedOrders"] == n_no_fill:
+            rows.append(CheckRow("PINE", "SUMMARY.rejectedOrders ↔ NO_FILL", "INFO",
+                                 f"stRejected={s['rejectedOrders']}, NO_FILL rows={n_no_fill}; same all-history scope, equality is not export-completeness proof"))
+        else:
+            add("SUMMARY.rejectedOrders ↔ NO_FILL", "UNVERIFIED",
+                f"stRejected={s['rejectedOrders']}, NO_FILL rows={n_no_fill}; possible incomplete log capture")
+
+        tick = meta.get("mintick")
+        if tick is not None:
+            fill_deviations = sum(1 for vals in p.fills.values() for f in vals
+                                  if abs(f["fill_delta"]) > tick * 0.1)
+            if s["fillMismatches"] < fill_deviations:
+                add("SUMMARY.fillMismatches / FILL delta", "UNVERIFIED",
+                    f"stMismatch={s['fillMismatches']} global, {fill_deviations} audit-window FILL delta vuot nguong")
             else:
-                add(f"SUMMARY {label}", "OK", f"{n} = {n}")
+                rows.append(CheckRow("PINE", "SUMMARY.fillMismatches / FILL delta", "INFO",
+                                     f"stMismatch={s['fillMismatches']} toan history; {fill_deviations} FILL audit-window co |fillDelta| > 0.1*mintick; khac scope"))
+        n_qty_warn = len(p.refs["QTY_MISMATCH"])
+        if s["qtyMismatches"] == n_qty_warn:
+            rows.append(CheckRow("PINE", "SUMMARY.qtyMismatches ↔ QTY_MISMATCH", "INFO",
+                                 f"stQtyMismatch={s['qtyMismatches']}, warning rows={n_qty_warn}; same all-history scope, equality is not export-completeness proof"))
+        else:
+            add("SUMMARY.qtyMismatches ↔ QTY_MISMATCH", "UNVERIFIED",
+                f"stQtyMismatch={s['qtyMismatches']}, QTY_MISMATCH rows={n_qty_warn}; possible incomplete log capture")
+        rows.append(CheckRow("PINE", "SIZE_REJECT record", "INFO",
+                             f"{len(p.refs['SIZE_REJECT'])} record rieng theo audit window; khong gan vao rejectedOrders/fillMismatches/qtyMismatches"))
         if s["inPosition"]:
             add("inPosition", "UNVERIFIED", "log ket thuc khi con vi the mo")
     return rows, inv, unv

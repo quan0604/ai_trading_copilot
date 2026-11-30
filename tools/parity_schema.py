@@ -1,4 +1,4 @@
-"""Hang so, schema va bo phan tich o (cell) dung chung cho parity (GD0-DATA-002, R2).
+"""Hang so, schema va bo phan tich o (cell) dung chung cho parity (GD0-DATA-003, R3).
 
 Pine: docs/contracts/pine_audit2_v311.md (PR #1). v3.1.1 la chinh thuc, v3.1 chi de chan doan.
 EA:   docs/contracts/mt5_audit_v11.md (PR #2), EA 1.1.
@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-TOOL_VERSION = "0.2.0-GD0"
+TOOL_VERSION = "0.3.0-GD0"
 DEFAULT_FROM = "2026-11-01T17:00:00Z"  # 02/11/2026 00:00 Asia/Ho_Chi_Minh, bao gom
 DEFAULT_TO = "2026-11-27T17:00:00Z"    # 28/11/2026 00:00 Asia/Ho_Chi_Minh, loai tru
 JACCARD_TECH_THRESHOLD = 0.90          # nguong ky thuat Leader de xuat, KHONG phai Gate
@@ -406,12 +406,12 @@ EA_SPEC: dict[str, dict[str, str]] = {
     "META": {"key": "text", "value": "text"},
     "BAR": {"bar_open_server": "srv", "bar_close_utc_ms": "ms", "open": "pos", "high": "pos", "low": "pos",
             "close": "pos", "ema_fast": "pos", "ema_slow": "pos", "ema_trend": "num_na", "atr": "num_na",
-            "chop": "num_na", "cross_up": "bool", "cross_dn": "bool", "prev_x": "bool", "session_ok": "bool",
+            "chop": "num_na", "cross_up": "bool", "cross_dn": "bool", "prev_x": "int", "session_ok": "bool",
             "spread_pts": "int"},
     "CANDIDATE": {"signal_close_utc_ms": "key", "bar_open_server": "srv", "dir": "text", "result": "text",
                   "reasons": "text", "close": "pos", "ema_fast": "pos", "ema_slow": "pos", "atr": "num_na",
                   "chop": "num_na", "sep_atr": "num_na", "risk_atr": "num_na", "ext_atr": "num_na",
-                  "prev_x": "bool", "spread_pts": "int"},
+                  "prev_x": "int", "spread_pts": "int"},
     "SIGNAL": {"signal_close_utc_ms": "key", "bar_open_server": "srv", "signal_close_server": "srv",
                "signal_close_vn": "srv", "dir": "dir", "mode": "enum:PAPER", "signal_close_price": "pos",
                "entry_expected": "pos", "entry_sim": "pos", "sl_initial": "pos", "tp1_expected": "pos_na",

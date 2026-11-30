@@ -181,11 +181,12 @@ class TestEaContract(ParityTestBase):
         self.assertTrue(any("spread_median_pts" in i.reason for i in ea_invalid(ana)))
         self.assertEqual(ana.verdict_code, P.V_INVALID)
 
-    def test_r19_incomplete_run_is_invalid(self):
+    def test_r19_incomplete_run_is_unverified(self):
         summary = H.ea_summary(run_complete="0", incomplete="LOG_OFF")
         ana = self.run_case(self._pine(), H.ea_kinds(sig=[H.ea_signal(K)], summary=summary))
-        self.assertTrue(any("run chua hoan chinh" in i.reason for i in ea_invalid(ana)))
-        self.assertEqual(ana.verdict_code, P.V_INVALID)
+        self.assertFalse(any("run chua hoan chinh" in i.reason for i in ea_invalid(ana)))
+        self.assertTrue(any("run chua hoan chinh" in u for u in ana.unverified))
+        self.assertEqual(ana.verdict_code, P.V_UNVERIFIED)
 
     def test_r20_full_r2_contract_run_is_valid(self):
         pos = [H.ea_position(K, part_why="TP1", tp1_fill=f"{H.TP1:.2f}",
@@ -202,10 +203,11 @@ class TestEaContract(ParityTestBase):
         self.assertIn(K, ana.ea.positions)
         self.assertNotEqual(ana.verdict_code, P.V_INVALID)
 
-    def test_r21_missing_signal_file_is_invalid(self):
+    def test_r21_missing_signal_file_is_unverified(self):
         ana = self.run_case(self._pine(), H.ea_kinds(sig=[H.ea_signal(K)]), skip=("SIGNAL",))
-        self.assertTrue(any("SIGNAL" in i.reason for i in ea_invalid(ana)))
-        self.assertEqual(ana.verdict_code, P.V_INVALID)
+        self.assertFalse(any("SIGNAL" in i.reason for i in ea_invalid(ana)))
+        self.assertTrue(any("SIGNAL" in item for item in ana.unverified))
+        self.assertEqual(ana.verdict_code, P.V_UNVERIFIED)
 
 
 # ----------------------------------------------------------------------------

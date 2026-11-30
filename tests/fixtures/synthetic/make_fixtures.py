@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Sinh fixture SYNTHETIC cho tools/parity.py (GD0-DATA-002). Du lieu gia, khong phai du lieu that.
+"""Sinh fixture SYNTHETIC cho tools/parity.py (GD0-DATA-003). Du lieu gia, khong phai du lieu that.
 
 Chay lai (xac dinh, lap lai duoc):  python tests/fixtures/synthetic/make_fixtures.py
 Sinh:
   pine_audit_v311_SYNTHETIC.txt         Pine AUDIT2 v3.1.1 (META 18, POSITION 32, CONFIG_ID o cuoi)
+  pine_audit_v311_PR1_SYNTHETIC.txt     Pine v3.1.1 fixture nguyen van tu PR #1, de test parser
   pine_audit_v31_legacy_SYNTHETIC.log   Pine v3.1 (META 17, POSITION 31): chi chan doan, ket qua UNVERIFIED
   ea_csv_SYNTHETIC/*.csv                EA 1.1: du 9 KIND, CRLF, ASCII
   evidence_SYNTHETIC.csv                1 dong bang chung gia (HYPOTHESIS)
@@ -29,6 +30,15 @@ AUDIT_FROM = 1793552400000
 AUDIT_TO = 1795798800000
 UTC = dt.timezone.utc
 HEADER = "# SYNTHETIC ONLY - fabricated values for schema/parser testing; not TradingView output or trading evidence."
+PR1_PINE_FIXTURE = """# SYNTHETIC ONLY — fabricated values for schema/parser development; not TradingView output or trading evidence.
+AUDIT2,META,3.1.1,OANDA:XAUUSD,5,UTC,USD,0.01,1,0.01,0.01,0.75,5,0,0,2500,1793552400000,1795798800000,V31-A-20261127
+AUDIT2,ORDER,1793700000000,5979000,1,4000.00,4000.05,3990.00,2.0,1.0,1.0,100.00,4010.10,4020.15,5.00,10.00,NA,NA,20.20,1.000
+AUDIT2,FILL,1793700000000,1793699400000,4000.05,0.00,2.0,10.05,20.10,20.20,100.00,NA,4010.10,4020.15
+AUDIT2,LEG,1793700000000,0,1793699400000,1793700600000,Long,TP1,TP1,1.0,4000.05,4010.10,10.05,0.00,10.05,0.00,3990.00,4010.10,4020.15
+AUDIT2,LEG,1793700000000,1,1793699400000,1793700900000,Long,RUN,TP2,1.0,4000.05,4020.15,20.10,0.00,20.10,0.00,4000.55,4010.10,4020.15
+AUDIT2,POSITION,1793700000000,1793699400000,1793700900000,1,4000.00,4000.05,4000.05,3990.00,4000.55,4010.10,4020.15,2.0,2.0,2.0,20.10,20.20,100.00,30.15,1.50,30.15,0.00,2,NA,NA,2.00,2.01,true,false,false,0.00,V31-A-20261127
+AUDIT2,RESEARCH_SUMMARY,1,1,0,0,NONE
+AUDIT2,SUMMARY,1,2,30.15,30.15,0,false,0,0,0,0,0,0,0,0,0"""
 PLAN_ENTRY, SL0, TP1, TP2 = 4000.05, 3990.00, 4010.10, 4020.15
 FINAL_SL_TP = 4000.55
 
@@ -109,7 +119,8 @@ def pine_lines(official: bool) -> list[str]:
             lines.append(",".join(["AUDIT2", "NO_FILL", str(key), "5979000"]))
             n_nofill += 1
     lines.append("AUDIT2,RESEARCH_SUMMARY,6,6,0,0,NONE")
-    summary = [str(n_pos), str(n_legs), "30.15", "30.15", "0", "false"] + ["0"] * 7 + [str(n_nofill), "0"]
+    # SUMMARY fields 6..9 precede rejectedOrders; NO_FILL contributes to rejectedOrders.
+    summary = [str(n_pos), str(n_legs), "30.15", "30.15", "0", "false"] + ["0"] * 4 + [str(n_nofill)] + ["0"] * 4
     lines.append("AUDIT2,SUMMARY," + ",".join(summary))
     return lines
 
@@ -180,6 +191,8 @@ def write_ea(dirpath: str) -> None:
 def main() -> None:
     with open(os.path.join(HERE, "pine_audit_v311_SYNTHETIC.txt"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(pine_lines(official=True)) + "\n")
+    with open(os.path.join(HERE, "pine_audit_v311_PR1_SYNTHETIC.txt"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(PR1_PINE_FIXTURE)
     with open(os.path.join(HERE, "pine_audit_v31_legacy_SYNTHETIC.log"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(pine_lines(official=False)) + "\n")
     write_ea(os.path.join(HERE, "ea_csv_SYNTHETIC"))

@@ -1,4 +1,4 @@
-"""MT5 EA 1.1 CSV: tim file, doc tung KIND theo header, kiem tra completeness (GD0-DATA-002, R2).
+"""MT5 EA 1.1 CSV: tim file, doc tung KIND theo header, kiem tra completeness (GD0-DATA-003, R3).
 
 Moi KIND duoc kiem theo kieu o trong parity_schema.EA_SPEC. Dong sai bi loai khoi so khop va bao INVALID_DATA.
 """
@@ -262,11 +262,11 @@ def ea_checks(ea: EAData, config_id: str, start_ms: int, end_ms: int
             unv.append(f"EA {name}: {detail}")
 
     missing = [k for k in REQUIRED_KINDS if k not in ea.kinds]
-    add("file bat buoc (9 KIND)", "INVALID" if missing else "OK",
+    add("file bat buoc (9 KIND)", "UNVERIFIED" if missing else "OK",
         f"thieu {', '.join(missing)}" if missing else f"du {len(REQUIRED_KINDS)} KIND (ke ca file rong)")
 
     if not ea.meta:
-        add("META", "INVALID", "khong co dong META")
+        add("META", "UNVERIFIED", "khong co dong META hop le")
     else:
         problems = []
         miss = [k for k in META_REQUIRED if k not in ea.meta]
@@ -297,51 +297,150 @@ def ea_checks(ea: EAData, config_id: str, start_ms: int, end_ms: int
             "; ".join(problems) if problems else f"ea_version {ea.meta.get('ea_version')}, PAPER, RUN_ID khop")
 
     if ea.summary is None:
-        add("SUMMARY", "INVALID", "thieu hoac trung dong SUMMARY (log bi cat truoc OnDeinit)")
+        add("SUMMARY", "UNVERIFIED", "thieu SUMMARY duy nhat; khong the danh gia ket thuc run")
     else:
         s = ea.summary
         if not s["run_complete"]:
-            add("SUMMARY run_complete", "INVALID", f"run chua hoan chinh: {s['incomplete_reason']}")
+            add("SUMMARY run_complete", "UNVERIFIED", f"run chua hoan chinh: {s['incomplete_reason']}")
         counters = {k: s[k] for k in ("skipped_bars", "process_resets", "write_errors", "data_missing_events")
                     if s[k]}
-        add("SUMMARY bo dem mat du lieu", "INVALID" if counters else "OK",
+        add("SUMMARY bo dem mat du lieu", "UNVERIFIED" if counters else "OK",
             f"khac 0: {counters}" if counters else "skipped/resets/write_errors/missing = 0")
         if s["spread_unit"] != "points":
             add("SUMMARY spread_unit", "UNVERIFIED", f"spread_unit = {s['spread_unit']}")
+        if s["end_state"] == "OPEN_AT_STOP":
+            add("SUMMARY end state", "UNVERIFIED", "vi the PAPER con mo luc dung run; khong coi la vi the da dong")
+        else:
+            add("SUMMARY end state", "INFO", "FLAT luc dung run")
 
     bars = ea.bars
     if not bars:
-        add("BAR co du lieu", "INVALID", "khong co dong BAR hop le nao")
+        add("BAR co du lieu", "UNVERIFIED", "khong co dong BAR hop le nao")
     else:
         first = min(b["bar_close_utc_ms"] for b in bars)
         last = max(b["bar_close_utc_ms"] for b in bars)
         covered = first <= start_ms and last >= end_ms - M5_MS
         add("BAR phu cua so", "OK" if covered else "UNVERIFIED",
-            "BAR phu tu dau den cuoi cua so" if covered else "BAR khong phu het cua so phan tich")
-        gaps = sum(1 for a, b in zip(sorted(x["bar_close_utc_ms"] for x in bars),
-                                     sorted(x["bar_close_utc_ms"] for x in bars)[1:]) if b - a > M5_MS)
-        rows.append(CheckRow("EA", "BAR khoang trong > 1 M5 (thong tin)", "INFO",
-                             f"{gaps} (cuoi tuan va nghi le la binh thuong; UNVERIFIED nguyen nhan)"))
+            "BAR phu tu dau den cuoi cua so" if covered else
+            f"BAR close range={first}..{last} chua phu moc cua so; co the gap do market close, can session calendar de phan loai")
+        bar_times = sorted(x["bar_close_utc_ms"] for x in bars)
+        gap_pairs = [(a, b) for a, b in zip(bar_times, bar_times[1:]) if b - a > M5_MS]
+        gaps = len(gap_pairs)
+        gap_examples = ", ".join(f"{a}->{b} (+{(b-a)//1000}s)" for a, b in gap_pairs[:3]) or "khong co"
+        rows.append(CheckRow("EA", "BAR gap > 1 M5", "INFO",
+                             f"{gaps}; vi du close UTC ms: {gap_examples}. Gap khi thi truong dong/nghi le khong phai loi; can lich giao dich broker de phan loai gap trong gio mo cua."))
         if ea.summary is not None:
             s = ea.summary
             if s["first_processed_bar_utc_ms"] is None:
-                add("SUMMARY moc xu ly", "INVALID", "NA trong khi BAR ton tai")
+                add("SUMMARY moc xu ly", "UNVERIFIED", "first_processed_bar_utc_ms la NA trong khi BAR co du lieu")
+            else:
+                if s["first_processed_bar_utc_ms"] > first:
+                    add("SUMMARY moc dau vs BAR", "UNVERIFIED",
+                        "first_processed_bar_utc_ms nam sau BAR dau; co the log/moc dau khong day du")
+                else:
+                    rows.append(CheckRow("EA", "SUMMARY moc dau vs BAR", "INFO",
+                                         "SUMMARY bao gom warmup truoc MinIdx; first BAR co the muon hon"))
+                if s["last_processed_bar_utc_ms"] != last:
+                    add("SUMMARY moc cuoi vs BAR", "UNVERIFIED",
+                        f"SUMMARY last={s['last_processed_bar_utc_ms']}, BAR last={last}")
+                else:
+                    rows.append(CheckRow("EA", "SUMMARY moc cuoi vs BAR", "OK", "SUMMARY va BAR cung moc cuoi"))
+            if s["processed_bars"] < len(bars):
+                add("SUMMARY processed_bars vs BAR", "UNVERIFIED",
+                    f"processed_bars={s['processed_bars']} nho hon {len(bars)} dong BAR")
+            else:
+                rows.append(CheckRow("EA", "SUMMARY processed_bars vs BAR", "INFO",
+                                     f"processed_bars={s['processed_bars']} bao gom warmup; BAR={len(bars)} tu MinIdx"))
             spreads = [b["spread_pts"] for b in bars]
             problems = []
             n = s["spread_n"]
-            if n < len(spreads):
-                problems.append(f"spread_n ({n}) nho hon so BAR ({len(spreads)})")
-            if s["spread_min_pts"] is not None and s["spread_min_pts"] > min(spreads):
-                problems.append("spread_min_pts lon hon min BAR")
-            if s["spread_max_pts"] is not None and s["spread_max_pts"] < max(spreads):
-                problems.append("spread_max_pts nho hon max BAR")
-            if n == len(spreads):
+            if n != len(spreads):
+                add("SUMMARY spread sample count vs BAR", "UNVERIFIED",
+                    f"spread_n={n}, BAR rows={len(spreads)}; EA ghi mot sample spread cung luc moi BAR sau MinIdx")
+            else:
+                add("SUMMARY spread sample count vs BAR", "OK", f"{n} = {len(spreads)}")
                 if s["spread_median_pts"] is None or abs(s["spread_median_pts"] - statistics.median(spreads)) > 1e-6:
                     problems.append("spread_median_pts khong khop BAR")
                 if s["spread_min_pts"] != min(spreads) or s["spread_max_pts"] != max(spreads):
                     problems.append("min/max spread khong khop BAR")
-            add("SUMMARY spread doi chieu BAR", "INVALID" if problems else "OK",
-                "; ".join(problems) if problems else f"n={n}, khop BAR")
+            if n == len(spreads):
+                add("SUMMARY spread doi chieu BAR", "INVALID" if problems else "OK",
+                    "; ".join(problems) if problems else f"median/min/max khop {n} BAR")
+
+            # The EA counts gaps over the full processed history; BAR begins at MinIdx.
+            # Therefore full-run counts may exceed the visible BAR subset. Never treat
+            # weekend/holiday closures as errors without a broker trading calendar.
+            if s["data_gap_bars"] < gaps:
+                add("SUMMARY data gaps vs BAR", "UNVERIFIED",
+                    f"SUMMARY full-history={s['data_gap_bars']} nho hon {gaps} gap quan sat tu MinIdx")
+            else:
+                rows.append(CheckRow("EA", "SUMMARY data gaps vs BAR", "INFO",
+                                     f"SUMMARY full-history={s['data_gap_bars']}; BAR subset tu MinIdx co {gaps} gap > 1 M5"))
+
+    # EA 1.1 META records warmup/runtime start evidence. Missing/inconsistent evidence
+    # is unverified, not malformed input; the source has no Pine-state snapshot.
+    if ea.meta:
+        warmup_keys = ("warmup_requested_bars", "warmup_received_bars", "warmup_status",
+                       "warmup_first_bar_server", "warmup_first_bar_close_utc_ms",
+                       "warmup_last_bar_server", "warmup_last_bar_close_utc_ms", "indicator_min_idx",
+                       "ema_fast_seed_fraction_left", "ema_slow_seed_fraction_left",
+                       "ema_trend_seed_fraction_left", "warmup_replay_mode", "start_state_position",
+                       "start_state_equity_tv", "start_state_note", "parity_claim")
+        missing_warmup = [k for k in warmup_keys if k not in ea.meta]
+        if missing_warmup:
+            add("META warmup/start-state evidence", "UNVERIFIED",
+                f"thieu {', '.join(missing_warmup)}")
+        else:
+            try:
+                requested = int(ea.meta["warmup_requested_bars"])
+                received = int(ea.meta["warmup_received_bars"])
+                min_idx = int(ea.meta["indicator_min_idx"])
+                warm_first = parse_cell("key", ea.meta["warmup_first_bar_close_utc_ms"],
+                                        "warmup_first_bar_close_utc_ms")
+                warm_last = parse_cell("key", ea.meta["warmup_last_bar_close_utc_ms"],
+                                       "warmup_last_bar_close_utc_ms")
+                tv_initial = parse_cell("pos", ea.meta["tv_initial_capital"], "tv_initial_capital")
+                start_equity = parse_cell("num", ea.meta["start_state_equity_tv"], "start_state_equity_tv")
+                seeds = {key: parse_cell("num", ea.meta[key], key) for key in
+                         ("ema_fast_seed_fraction_left", "ema_slow_seed_fraction_left",
+                          "ema_trend_seed_fraction_left")}
+                warm_problems = []
+                if requested < 1500:
+                    warm_problems.append(f"warmup_requested_bars={requested} (<1500)")
+                if received < requested:
+                    warm_problems.append(f"warmup_received_bars={received} < requested {requested}")
+                if min_idx < 0 or min_idx >= received:
+                    warm_problems.append(f"indicator_min_idx={min_idx} khong nam trong warmup")
+                if warm_first >= warm_last:
+                    warm_problems.append("warmup bar range rong/nguoc")
+                if not SRV_RE.fullmatch(ea.meta["warmup_first_bar_server"]):
+                    warm_problems.append("warmup_first_bar_server sai dinh dang")
+                if not SRV_RE.fullmatch(ea.meta["warmup_last_bar_server"]):
+                    warm_problems.append("warmup_last_bar_server sai dinh dang")
+                if any(not 0 <= value <= 1 for value in seeds.values()):
+                    warm_problems.append("EMA seed fraction phai nam trong [0,1]")
+                if ea.meta["warmup_status"] != "READY":
+                    warm_problems.append(f"warmup_status={ea.meta['warmup_status']}")
+                if ea.meta["warmup_replay_mode"] != "REPLAY_NO_ENTRY":
+                    warm_problems.append(f"warmup_replay_mode={ea.meta['warmup_replay_mode']}")
+                if ea.meta["start_state_position"] != "FLAT":
+                    warm_problems.append(f"start_state_position={ea.meta['start_state_position']}")
+                if not ea.meta["start_state_note"].strip():
+                    warm_problems.append("start_state_note rong")
+                if abs(start_equity - tv_initial) > 1e-6:
+                    warm_problems.append(f"start equity {start_equity} != initial capital {tv_initial}")
+                if ea.meta["parity_claim"] != "UNVERIFIED":
+                    warm_problems.append(f"parity_claim={ea.meta['parity_claim']}")
+                add("META warmup/start-state evidence", "UNVERIFIED" if warm_problems else "INFO",
+                    "; ".join(warm_problems) if warm_problems else
+                    f"received={received}/{requested}; range={warm_first}..{warm_last}; min_idx={min_idx}; "
+                    f"EMA seed fractions={seeds}; replay={ea.meta['warmup_replay_mode']}; "
+                    f"EA start FLAT/equity={start_equity}; "
+                    "day la state EA, khong thay the Pine state tai auditFrom")
+            except (InvalidData, ValueError, KeyError):
+                add("META warmup/start-state evidence", "UNVERIFIED", "gia tri warmup/start-state khong parse duoc")
+    else:
+        add("META warmup/start-state evidence", "UNVERIFIED", "khong co META de xac minh")
 
     for key in sorted(ea.positions):
         if not ea.legs.get(key):

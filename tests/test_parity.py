@@ -168,13 +168,14 @@ class TestMatching(ParityTestBase):
         ana_c = self.run_case(pine, H.ea_kinds(sig=[H.ea_signal(key)], bars=[]))
         self.assertIsNone(ana_c.tolerance)
 
-    def test_13_no_signals_gives_na_not_100_percent(self):
+    def test_13_no_signals_stays_unverified_not_false_pass(self):
         ana = self.run_case(H.pine_complete([]), H.ea_kinds())      # co META, SUMMARY, khong co SIGNAL
         self.assertEqual(ana.counts["TV"], 0)
         self.assertEqual(ana.counts["EA"], 0)
         self.assertIsNone(P.jaccard(ana.counts))
         self.assertIsNone(P.ratio(0, 0))
-        self.assertTrue(ana.verdict.startswith("N/A"))
+        self.assertEqual(ana.verdict_code, P.V_UNVERIFIED)
+        self.assertTrue(any("Pine export completeness" in item for item in ana.unverified))
         md = os.path.join(self.tmp, "r.md")
         P.write_markdown(ana, md)
         with open(md, encoding="utf-8") as fh:
@@ -187,9 +188,10 @@ class TestMatching(ParityTestBase):
         self.assertEqual(ana.counts["TV"], 0)
         self.assertTrue(any("truong" in inv.reason for inv in H.pine_invalid(ana)))
         self.assertTrue(ana.verdict.startswith("INVALID_DATA"))
-        # log khong co dong META
+        # Khong du META thi khong the xac dinh schema/pham vi; khong tao INVALID gia.
         ana2 = self.run_case([H.pine_order_line(key)], H.ea_kinds(sig=[H.ea_signal(key)]))
-        self.assertTrue(any("META" in inv.reason for inv in H.pine_invalid(ana2)))
+        self.assertFalse(H.pine_invalid(ana2))
+        self.assertEqual(ana2.verdict_code, P.V_UNVERIFIED)
 
     def test_15_broken_ea_csv_reported_as_invalid(self):
         key = ms(3, 10)
@@ -269,7 +271,7 @@ class TestEvidenceAndCli(ParityTestBase):
         self.assertIn("| TV_ONLY (EA thieu) | 1 |", md)
         self.assertIn("| EA_ONLY (EA thua) | 1 |", md)
         self.assertIn("| WRONG_DIRECTION (cung khoa, nguoc huong; dem trong ca hai tong) | 1 |", md)
-        self.assertIn("THRESHOLD_NOT_MET", md)
+        self.assertIn("UNVERIFIED", md)  # Pine export completeness has no provable end-of-log sentinel.
         self.assertNotIn(str(ROOT), md)                     # khong dua duong dan day du vao bao cao
         self.assertNotIn(str(ROOT).replace("\\", "/"), md)
 

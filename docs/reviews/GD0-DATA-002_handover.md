@@ -3,6 +3,8 @@
 > Du lieu trong tai lieu nay la SYNTHETIC hoac thong tin ky thuat cua repository. Khong chua du lieu giao dich,
 > tai khoan, token hay duong dan ca nhan.
 
+> **Errata GD0-DATA-003:** Mục 6.2 và mục 7 của bản R2 gán sai `rejectedOrders` cho `SIZE_REJECT` và `fillMismatches` cho `NO_FILL`. Đối chiếu Pine v3.1.1 source tại commit `560ea74d137fc272e0183ffc496a7d82e9b5dcb5`: `rejectedOrders=stRejected` (NO_FILL), `fillMismatches=stMismatch` (actual entry lệch planned entry), `qtyMismatches=stQtyMismatch`; SIZE_REJECT là record riêng. R3 thay thế mapping này; xem `GD0-DATA-003_handover.md`.
+
 ## 1. Thong tin chung
 
 | Muc | Gia tri |
@@ -90,8 +92,7 @@ Ghi chu: "PASS" o day nghia la cong cu xu ly dung cac tinh huong trong test. Kho
 ## 6. Diem can Tech Lead xem
 
 1. **Ket luan tren fixture la `THRESHOLD_NOT_MET`**: day la ket qua cua du lieu gia, khong phai ket qua chien luoc.
-2. **NO_FILL = 3 (C, E, I)**: I nam ngoai cua so nhung van duoc tinh vao doi chieu SUMMARY vi SUMMARY la cua ca lan chay.
-   `fillMismatches` = 3 khop 3 dong NO_FILL. Bao cao co dong `SUMMARY fillMismatches vs NO_FILL | OK | 3 = 3`.
+2. **NO_FILL = 3 (C, E, I)**: I nam ngoai cua so nhung van duoc tinh trong `rejectedOrders` theo source. Ban R2 da gan nham bo dem; xem errata dau tai lieu va handover GD0-DATA-003.
 3. **Thay doi `.gitattributes` ngoai danh sach D06**: `* text=auto eol=lf` lam fixture EA mat CRLF khi commit/checkout
    (da kiem tra: index luu LF, cong tac luu CRLF). Them `-text` cho `tests/fixtures/synthetic/ea_csv_SYNTHETIC/*.csv`
    de CI doc dung hop dong CRLF. Neu Tech Lead muon cach khac, can sua lai test CLI.
@@ -100,8 +101,7 @@ Ghi chu: "PASS" o day nghia la cong cu xu ly dung cac tinh huong trong test. Kho
 ## 7. Gia dinh chua xac minh (UNVERIFIED)
 
 - Dinh dang cot `CANDIDATE` cua EA chua co mau that. Hien doc nhu van ban; khong kiem tra kieu.
-- Doi chieu SUMMARY voi log: `rejectedOrders` voi `SIZE_REJECT`, `fillMismatches` voi `NO_FILL`, `qtyMismatches` voi `QTY_MISMATCH`.
-  Day la gia dinh. Khi lech, ket qua la UNVERIFIED, khong bi bo qua.
+- Mapping SUMMARY ghi trong R2 ban dau da sai; xem errata dau tai lieu. Mapping da duoc doi chieu voi source trong R3.
 - `POSITION.TP1` va `runnerTP` cuoi cua Pine khong co truong tuong duong trong EA 1.1, nen khong doi chieu.
 - Kiem tra CRLF/ASCII cua EA la INVALID_DATA theo hop dong PR #2.
 - Bang chung nguyen nhan (`--evidence`) chi la gan nhan, khong suy ra tu phan loai.

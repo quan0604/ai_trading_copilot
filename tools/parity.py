@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GD0 strategy parity analyzer (GD0-DATA-002, R2, v0.2.0-GD0).
+"""GD0 strategy parity analyzer (GD0-DATA-003, R3, v0.3.0-GD0).
 
 Doi chieu log Pine AUDIT2 voi MT5 EA v1.1 CSV. Ma nguon chia thanh module:
   parity_schema.py  hang so, schema, bo phan tich o (cell)
@@ -36,6 +36,7 @@ from parity_match import (  # noqa: F401
     Evidence, attach_cause, counts, fmt_ratio, jaccard, level_result, level_stats, load_evidence, load_tv_trades,
     match, ratio, unresolved,
 )
+from parity_contract import cross_contract_checks  # noqa: F401
 
 
 def parse_key(raw: Any) -> int:
@@ -114,6 +115,10 @@ def analyse(*, config_id: str, pine_path: str | None, ea_paths: list[str], ea_ru
         invalid += ea.invalid + ea_inv
         checks += ea_rows
         unverified += ea_unv
+        contract_rows, contract_invalid, contract_unverified = cross_contract_checks(pine, ea, config_id)
+        checks += contract_rows
+        invalid += contract_invalid
+        unverified += contract_unverified
         if ignored:
             checks.append(CheckRow("EA", "file cua lan chay khac (bo qua, khong tron)", "INFO", str(len(ignored))))
     else:

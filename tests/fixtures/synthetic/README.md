@@ -1,4 +1,4 @@
-# Fixture SYNTHETIC (GD0-DATA-002)
+# Fixture SYNTHETIC (GD0-DATA-003)
 
 > **SYNTHETIC - KHONG PHAI DU LIEU THAT.** Toan bo gia tri do `make_fixtures.py` sinh ra de kiem tra
 > parser va bo doi chieu. Khong phai output TradingView, MT5, khong phai bang chung chien luoc.
@@ -9,6 +9,7 @@
 | File | Noi dung | Chuan |
 |---|---|---|
 | `pine_audit_v311_SYNTHETIC.txt` | Log Pine AUDIT2 v3.1.1: META 18 token, POSITION 32 token, CONFIG_ID o cuoi | PR #1 `docs/contracts/pine_audit2_v311.md` |
+| `pine_audit_v311_PR1_SYNTHETIC.txt` | Bản fixture 9 dòng được lấy nguyên văn từ PR #1, dùng test parser liên hợp | PR #1 commit `560ea74d137fc272e0183ffc496a7d82e9b5dcb5` |
 | `pine_audit_v31_legacy_SYNTHETIC.log` | Log Pine v3.1 (META 17, POSITION 31, khong CONFIG_ID). Chi de chan doan | Ket qua bat buoc la UNVERIFIED |
 | `ea_csv_SYNTHETIC/*.csv` | EA 1.1, du 9 KIND, CRLF, ASCII, moi dong co `config_id,run_id` | PR #2 `docs/contracts/mt5_audit_v11.md` |
 | `evidence_SYNTHETIC.csv` | 1 dong bang chung (HYPOTHESIS) cho khoa C | Cot: signal_close_utc_ms,dir,cause,status,evidence |
@@ -36,8 +37,8 @@ Ket qua ky vong khi chay voi CONFIG `V31-A-20261127` va cua so tren:
 - TV 5, EA 5, MATCHED 3 (A, B, F), TV_ONLY 1 (C), EA_ONLY 1 (D), WRONG_DIRECTION 1 (E), I ngoai cua so.
 - Jaccard 3/7 = 42.86%; ket luan `THRESHOLD_NOT_MET`.
 - Dung sai gia 0.125 (0.5 x trung vi spread 0.25). Muc `sl_initial` vuot dung sai 1 lan (F, lech 0.50).
-- Doi chieu SUMMARY: `fillMismatches` = 3 khop 3 dong NO_FILL (C, E, I), tinh ca dong ngoai cua so
-  vi SUMMARY la cua ca lan chay.
+- `SUMMARY.rejectedOrders` = 3 khớp 3 cảnh báo `NO_FILL` (C, E, I), kể cả ngoài audit window vì bộ đếm SUMMARY là toàn chart history.
+- `SUMMARY.fillMismatches` = 0 trong fixture; trường này theo `stMismatch`, tức actual entry lệch planned entry. `qtyMismatches` theo `stQtyMismatch`; `SIZE_REJECT` là record riêng trong audit window.
 - Log v3.1 (legacy) cho cung so dem nhung ket luan `UNVERIFIED`.
 
 ## Chay lai
