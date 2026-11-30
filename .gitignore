@@ -18,6 +18,7 @@ reports/**
 !reports/summary/
 !reports/summary/**
 *.csv
+!reports/summary/**/*.csv
 *.xlsx
 *.xls
 *.htm
@@ -27,6 +28,7 @@ reports/**
 
 # --- Log và file xuất từ MT5 / TradingView ---
 *.log
+!tests/fixtures/**/*.log
 EMA920_v31_log.csv
 *.tmp
 *.bak

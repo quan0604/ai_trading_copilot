@@ -1,0 +1,2 @@
+config_id,run_id,positions,win,loss,be,winrate_pct,sumR,net_usd,paper_equity,spread_n,spread_median_pts,spread_min_pts,spread_max_pts,spread_unit
+V31-A-20261127,1793600000,4,2,1,0,66.67,1.20,120.00,10120.00,9,30,20,38,points

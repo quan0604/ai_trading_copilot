@@ -1,0 +1,2 @@
+signal_close_utc_ms,dir,cause,status,evidence
+1794211200000,1,FILL,HYPOTHESIS,SYNTHETIC: NO_FILL logged on this bar; hypothesis not verified
