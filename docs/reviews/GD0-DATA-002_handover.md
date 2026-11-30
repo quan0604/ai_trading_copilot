@@ -118,9 +118,12 @@ Ghi chu: "PASS" o day nghia la cong cu xu ly dung cac tinh huong trong test. Kho
 
 ## 9. Trang thai CI va commit
 
-- Commit: (xem lich su nhanh `feature/gd0-data-parity`)
-- CI run: (cap nhat sau khi push)
-- Ket qua CI: (cap nhat sau khi push)
+- Commit noi dung: `0b78696` (feat(gd0-data): contract integration and validation R2), da push len `feature/gd0-data-parity`
+  (fast-forward tu `9af2373`, khong force push).
+- CI run (pull_request): https://github.com/quan0604/ai_trading_copilot/actions/runs/46372803821
+- CI run (push): https://github.com/quan0604/ai_trading_copilot/actions/runs/46372803701
+- Ket qua CI: `success` tren `ubuntu-latest`, Python 3.13. Buoc `sha256sum -c baseline/SHA256SUMS.txt` OK (3 file);
+  buoc unit test: `Ran 41 tests`, thanh cong.
 
 ## 10. Buoc tiep theo
 
