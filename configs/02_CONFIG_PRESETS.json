@@ -1,0 +1,57 @@
+{
+  "_note": "Preset đóng băng. KHÔNG chỉnh tham số. Nguồn: ảnh chụp Inputs TradingView của PO. Ngoài các trường liệt kê, mọi input khác giữ mặc định trong code Pine v3.1.",
+  "symbol": "XAUUSD",
+  "timeframe": "M5",
+  "strategy_properties": {
+    "initial_capital_usd": 2500,
+    "pyramiding": 0,
+    "process_orders_on_close": true,
+    "slippage_ticks": 5,
+    "commission": 0,
+    "calc_on_every_tick": true,
+    "use_bar_magnifier": false
+  },
+  "presets": {
+    "A": {
+      "config_id": "V31-A-20261127",
+      "captured": "2026-11-27",
+      "tradingview_result": "02/11–27/11/2026: 16 vị thế, 14 thắng (87.5%), Net +271.25 USD (+10.85%), PF 8.171, Max DD 24.51 USD (0.96%). TradingView đếm theo leg: 28/32.",
+      "signal": { "fastLen": 9, "slowLen": 20, "sigWindow": 3, "needBeyond": false, "allowLong": true, "allowShort": true, "exitOnOpp": false },
+      "risk": { "riskPct": 0.75, "compound": true, "qtyStepIn": 0, "modelSlipTicks": 5, "feeReserve": 0, "extraStopPx": 0 },
+      "stop_loss": { "swingStr": 2, "slLookback": 15, "slBufATR": 0.10, "minSLATR": 0.5, "maxSLATR": 2.5, "atrLen": 14 },
+      "filters": {
+        "useADX": false, "adxMin": 20, "adxLen": 14,
+        "useChop": true, "chopMax": 55, "chopLen": 14,
+        "useWhip": true, "maxPrevX": 1, "whipLen": 20,
+        "useSep": true, "sepMin": 0.05,
+        "useTrend": true, "trendLen": 200,
+        "useHTF": false, "htfTF": "240", "htfLen": 50,
+        "useSess": true, "sessStr": "0600-2330", "sessTZ": "Asia/Ho_Chi_Minh"
+      },
+      "sr": { "useRoom": false, "minRoomR": 0.8, "pivLen": 10, "zoneAge": 150, "usePDHL": true },
+      "management": { "tp1R": 1.0, "tp1Pct": 50, "beOffR": 0.05, "trailMode": "R-Step", "trailSwN": 5, "trailATRm": 2.0, "runMode": "Vùng cản kế tiếp", "runR": 3.0 },
+      "p1_research": { "rStructure": "OFF", "rSlopeMode": "OFF", "rUseTrendSlope": false, "rUseExt": false, "rExtMax": 0.75, "rUseMom": false, "rUseDI": false, "rReMode": "OFF" }
+    },
+    "B": {
+      "config_id": "V31-B-20261130",
+      "captured": "2026-11-30",
+      "tradingview_result": "CHƯA CÓ — PO cần gửi ảnh Strategy Tester và List of trades.",
+      "diff_vs_A": ["riskPct 0.75 -> 0.8", "slLookback 15 -> 20", "useTrend true -> false", "sessStr 0600-2330 -> 0600-0000", "rUseExt false -> true (rExtMax 0.75)"],
+      "signal": { "fastLen": 9, "slowLen": 20, "sigWindow": 3, "needBeyond": false, "allowLong": true, "allowShort": true, "exitOnOpp": false },
+      "risk": { "riskPct": 0.8, "compound": true, "qtyStepIn": 0, "modelSlipTicks": 5, "feeReserve": 0, "extraStopPx": 0 },
+      "stop_loss": { "swingStr": 2, "slLookback": 20, "slBufATR": 0.10, "minSLATR": 0.5, "maxSLATR": 2.5, "atrLen": 14 },
+      "filters": {
+        "useADX": false, "adxMin": 20, "adxLen": 14,
+        "useChop": true, "chopMax": 55, "chopLen": 14,
+        "useWhip": true, "maxPrevX": 1, "whipLen": 20,
+        "useSep": true, "sepMin": 0.05,
+        "useTrend": false, "trendLen": 200,
+        "useHTF": false, "htfTF": "240", "htfLen": 50,
+        "useSess": true, "sessStr": "0600-0000", "sessTZ": "Asia/Ho_Chi_Minh"
+      },
+      "sr": { "useRoom": false, "minRoomR": 0.8, "pivLen": 10, "zoneAge": 150, "usePDHL": true },
+      "management": { "tp1R": 1.0, "tp1Pct": 50, "beOffR": 0.05, "trailMode": "R-Step", "trailSwN": 5, "trailATRm": 2.0, "runMode": "Vùng cản kế tiếp", "runR": 3.0 },
+      "p1_research": { "rStructure": "OFF", "rSlopeMode": "OFF", "rUseTrendSlope": false, "rUseExt": true, "rExtMax": 0.75, "rUseMom": false, "rUseDI": false, "rReMode": "OFF" }
+    }
+  }
+}

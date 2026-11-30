@@ -1,0 +1,9 @@
+# .gitattributes — AI Trading Copilot
+# Mặc định: chuẩn hóa xuống LF trong repository, checkout theo LF.
+* text=auto eol=lf
+
+# Baseline đóng băng và preset: lưu đúng từng byte như bản gốc.
+# Không chuyển đổi CRLF/LF, để SHA-256 trong baseline/SHA256SUMS.txt
+# luôn khớp với blob trong Git và với file sau khi clone.
+baseline/** -text
+configs/** -text

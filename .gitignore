@@ -1,0 +1,76 @@
+# ============================================================
+# .gitignore — AI Trading Copilot
+# Loại trừ: dữ liệu giao dịch thô, thông tin tài khoản,
+# credentials, token, cache, file EX4/EX5 đã compile.
+# Cho phép: source code, baseline, preset, tài liệu, changelog,
+# hồ sơ nghiệm thu và báo cáo tổng hợp đã loại thông tin riêng tư.
+# Kiểm tra bằng: git check-ignore -v <path>
+# ============================================================
+
+# --- Dữ liệu thị trường và giao dịch thô (không commit) ---
+data/**
+!data/**/
+!data/**/.gitkeep
+reports/**
+!reports/**/
+!reports/.gitkeep
+# Báo cáo tổng hợp đã loại thông tin riêng tư được phép commit
+!reports/summary/
+!reports/summary/**
+*.csv
+*.xlsx
+*.xls
+*.htm
+# Fixture ẩn danh trong tests/fixtures được phép
+!tests/fixtures/**/*.csv
+!tests/fixtures/**/*.xlsx
+
+# --- Log và file xuất từ MT5 / TradingView ---
+*.log
+EMA920_v31_log.csv
+*.tmp
+*.bak
+
+# --- Tài khoản, credentials, token (mẫu cụ thể, tránh loại trừ nhầm mã nguồn) ---
+.env
+.env.*
+*.env
+credentials.*
+*credentials*.json
+*credentials*.txt
+*credentials*.ini
+creds.*
+*creds*.json
+secrets.*
+*secrets*.json
+*.secret
+*.key
+*.pem
+*.pfx
+*.p12
+*token*.txt
+*chat_id*.txt
+*chat_id*.json
+config.local.*
+*account*.ini
+*login*.ini
+
+# --- File đã compile MT5 ---
+*.ex4
+*.ex5
+
+# --- Cache và môi trường Python ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+.cache/
+
+# --- Editor và hệ điều hành ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

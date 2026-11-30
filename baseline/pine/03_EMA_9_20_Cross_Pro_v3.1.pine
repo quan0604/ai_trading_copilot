@@ -1,0 +1,937 @@
+//@version=6
+// =============================================================================
+//  EMA 9/20 CROSS PRO  v3.1 — P1 research candidate (P0 runtime acceptance pending)
+//  Swing SL gần nhất | TP1 = 1R | dời BE | TP kéo sang vùng cản kế tiếp | Trailing
+//  Vốn ban đầu 2,500 USD – Risk % lấy từ Inputs
+// -----------------------------------------------------------------------------
+//  1. Tín hiệu : EMA nhanh cắt EMA chậm, nến xác nhận đóng cửa vượt cả 2 EMA
+//                (trong tối đa N nến sau điểm cắt).
+//  2. Lọc nhiễu: ADX, Choppiness, số lần EMA cắt nhau gần đây, độ mở 2 EMA,
+//                EMA200, xu hướng khung lớn, phiên giao dịch.
+//  3. Vùng cản : chỉ vào khi S/R gần nhất cách entry >= X × R.
+//  4. SL       : đáy/đỉnh swing gần nhất + buffer ATR (giới hạn min/max ATR).
+//  5. Quản lý  : TP1 1R (chốt %), SL về BE, phần còn lại TP ở vùng cản kế tiếp,
+//                trailing R-Step / Swing / ATR.
+// -----------------------------------------------------------------------------
+//  P1 research: all NEW gates OFF by default. Keep P0 execution/cost model unchanged.
+//  LIVE CHART overlay: all visuals forced onto the main price pane.
+//  Realtime preview is informational; strategy orders and trade management remain bar-close confirmed.
+//  Early preview may disappear before candle close. Research only; verify feed and broker execution.
+//  Run standard candles. Historical strategy logic remains close-confirmed.
+//  Keep modelSlipTicks and feeReserve in sync with Strategy Properties.
+// =============================================================================
+strategy(title = "EMA 9/20 Cross Pro v3.1 LIVE CHART", shorttitle = "EMA9/20 LIVE", overlay = true, behind_chart = false,
+     initial_capital = 2500, currency = currency.USD,
+     default_qty_type = strategy.fixed, default_qty_value = 1,
+     pyramiding = 0, process_orders_on_close = true,
+     calc_on_order_fills = false, calc_on_every_tick = true, use_bar_magnifier = false,
+     slippage = 5,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.0,
+     margin_long = 1, margin_short = 1,
+     max_bars_back = 500, max_labels_count = 500)
+
+// ─────────────────────────────── INPUTS ───────────────────────────────
+const string G1 = "1. EMA & tín hiệu"
+int    fastLen    = input.int(9, "EMA nhanh", minval = 1, group = G1)
+int    slowLen    = input.int(20, "EMA chậm", minval = 2, group = G1)
+int    sigWindow  = input.int(3, "Cửa sổ xác nhận sau điểm cắt (nến)", minval = 0, maxval = 10, group = G1)
+bool   needBeyond = input.bool(true, "Nến xác nhận đóng cửa vượt 2 EMA, cùng màu", group = G1)
+bool   allowLong  = input.bool(true, "Cho phép Buy", group = G1)
+bool   allowShort = input.bool(true, "Cho phép Sell", group = G1)
+bool   exitOnOpp  = input.bool(false, "Đóng lệnh khi EMA cắt ngược chiều", group = G1)
+
+const string G2 = "2. Vốn & rủi ro"
+float  riskPct  = input.float(0.5, "Rủi ro mỗi lệnh (% vốn)", minval = 0.05, maxval = 5.0, step = 0.05, group = G2)
+bool   compound = input.bool(true, "Tính % trên equity hiện tại (lãi kép)", group = G2)
+float  qtyStepIn = input.float(0.0, "Bước khối lượng (0 = tự động)", minval = 0.0, group = G2,
+     tooltip = "0 = syminfo.mincontract; nhập bước khối lượng thực tế của broker nếu khác.")
+int modelSlipTicks = input.int(5, "Slippage dự kiến (tick/mỗi fill market/stop)", minval = 0, group = G2)
+float feeReserve = input.float(0.0, "Dự phòng phí 2 chiều (USD/đơn vị)", minval = 0, group = G2)
+float extraStopPx = input.float(0.0, "Dự phòng giá thoát SL bổ sung (đơn vị giá)", minval = 0, step = 0.01, group = G2,
+     tooltip = "Chỉ dùng để tính Qty/risk, không thay đổi giá fill hoặc PnL TradingView. Không nhập lại phần đã có trong modelSlipTicks/feeReserve.")
+bool auditLog = input.bool(true, "Pine Logs: AUDIT2 records", group = G2)
+int auditFrom = input.time(timestamp("01 Jan 2026 00:00 +0000"), "Log từ (UTC)", group = G2)
+int auditTo = input.time(timestamp("01 Jan 2027 00:00 +0000"), "Log đến (UTC, exclusive)", group = G2)
+
+const string G3 = "3. Stop Loss (đỉnh/đáy gần nhất)"
+int    swingStr   = input.int(2, "Độ mạnh swing (nến mỗi bên)", minval = 1, maxval = 5, group = G3)
+int    slLookback = input.int(15, "Tìm swing trong tối đa N nến", minval = 3, maxval = 100, group = G3)
+float  slBufATR   = input.float(0.10, "Buffer ngoài swing (× ATR)", minval = 0.0, step = 0.05, group = G3)
+float  minSLATR   = input.float(0.50, "SL tối thiểu (× ATR)", minval = 0.0, step = 0.1, group = G3)
+float  maxSLATR   = input.float(2.50, "SL tối đa (× ATR) – xa hơn thì bỏ lệnh", minval = 0.5, step = 0.05, group = G3)
+int    atrLen     = input.int(14, "Chu kỳ ATR", minval = 1, group = G3)
+
+const string G4 = "4. Lọc sideway / nhiễu"
+bool   useADX   = input.bool(false, "Lọc ADX", group = G4)
+float  adxMin   = input.float(20.0, "   ADX tối thiểu", group = G4)
+int    adxLen   = input.int(14, "   Chu kỳ ADX", minval = 2, group = G4)
+bool   useChop  = input.bool(true, "Lọc Choppiness Index", group = G4)
+float  chopMax  = input.float(55.0, "   Choppiness tối đa", group = G4)
+int    chopLen  = input.int(14, "   Chu kỳ Choppiness", minval = 2, group = G4)
+bool   useWhip  = input.bool(false, "Lọc whipsaw (EMA cắt nhau liên tục)", group = G4)
+int    maxPrevX = input.int(1, "   Số lần cắt trước đó tối đa", minval = 0, group = G4)
+int    whipLen  = input.int(20, "   Trong N nến", minval = 5, group = G4)
+bool   useSep   = input.bool(false, "Lọc độ mở 2 EMA", group = G4)
+float  sepMin   = input.float(0.05, "   Khoảng cách 2 EMA tối thiểu (× ATR)", step = 0.005, group = G4)
+bool   useTrend = input.bool(true, "Thuận xu hướng EMA dài", group = G4)
+int    trendLen = input.int(200, "   Chu kỳ EMA xu hướng", minval = 20, group = G4)
+bool   useHTF   = input.bool(false, "Thuận xu hướng khung lớn", group = G4)
+string htfTF    = input.timeframe("240", "   Khung lớn", group = G4)
+int    htfLen   = input.int(50, "   EMA khung lớn", minval = 2, group = G4)
+bool   useSess  = input.bool(false, "Chỉ trade trong phiên", group = G4)
+string sessStr  = input.session("1400-2330", "   Phiên", group = G4)
+string sessTZ   = input.string("Asia/Ho_Chi_Minh", "   Múi giờ phiên", group = G4)
+
+const string G5 = "5. Vùng cản (S/R)"
+bool   useRoom   = input.bool(false, "Yêu cầu đủ khoảng trống tới vùng cản", group = G5)
+float  minRoomR  = input.float(0.8, "   Khoảng trống tối thiểu (× R)", minval = 0.0, step = 0.05, group = G5)
+int    pivLen    = input.int(10, "   Độ mạnh pivot S/R (nến mỗi bên)", minval = 2, maxval = 20, group = G5)
+int    zoneAge   = input.int(150, "   Chỉ xét pivot trong N nến", minval = 20, group = G5)
+bool   usePDHL   = input.bool(true, "   Thêm High/Low ngày hôm trước", group = G5)
+bool   showZones = input.bool(false, "   Hiển thị S/R gần nhất (mặc định tắt để chart gọn)", group = G5)
+
+const string G6 = "6. Quản lý lệnh"
+float  tp1R      = input.float(1.0, "TP1 (× R)", minval = 0.3, step = 0.1, group = G6)
+int    tp1Pct    = input.int(50, "% khối lượng chốt tại TP1", minval = 0, maxval = 100, group = G6,
+     tooltip = "100 = RR 1:1 thuần. 0 = không chốt, chỉ dời BE rồi trailing.")
+float  beOffR    = input.float(0.05, "Dời SL về BE + (× R)", minval = 0.0, step = 0.01, group = G6)
+string trailMode = input.string("R-Step", "Trailing sau TP1", options = ["R-Step", "Swing", "ATR", "Không"], group = G6)
+int    trailSwN  = input.int(5, "   Swing trailing: N nến", minval = 2, group = G6)
+float  trailATRm = input.float(2.0, "   ATR trailing: hệ số", minval = 0.5, step = 0.1, group = G6)
+string runMode   = input.string("Vùng cản kế tiếp", "TP phần còn lại", options = ["Vùng cản kế tiếp", "R cố định", "Chỉ trailing"], group = G6)
+float  runR      = input.float(3.0, "   TP theo R (× R)", minval = 1.0, step = 0.5, group = G6)
+
+// ───────────────────────────── P1 RESEARCH INPUTS ─────────────────────────────
+const string G7 = "7. V3.1 – Entry Research (mặc định OFF)"
+string rStructure = input.string("OFF", "Market Structure", options = ["OFF", "Soft", "Strict"], group = G7)
+int rPivot = input.int(3, "   Pivot structure: nến mỗi bên", minval = 1, maxval = 10, group = G7)
+int rAge = input.int(60, "   Tuổi tối đa 4 pivot (nến)", minval = 10, maxval = 250, group = G7)
+string rSlopeMode = input.string("OFF", "EMA Slope", options = ["OFF", "EMA20", "EMA9 + EMA20"], group = G7)
+int rSlopeN = input.int(3, "   Slope lookback", minval = 1, maxval = 20, group = G7)
+float rSlopeMin = input.float(0.0, "   Slope tối thiểu (ATR/nến)", minval = 0, step = 0.005, group = G7)
+bool rUseTrendSlope = input.bool(false, "Lọc độ dốc EMA xu hướng", group = G7)
+int rTrendN = input.int(10, "   EMA xu hướng lookback", minval = 1, maxval = 50, group = G7)
+bool rUseExt = input.bool(false, "Entry Extension", group = G7)
+float rExtMax = input.float(0.75, "   Khoảng cách Close–EMA9 tối đa (ATR)", minval = 0.05, step = 0.05, group = G7)
+bool rUseMom = input.bool(false, "Momentum: thân nến + vị trí đóng", group = G7)
+float rBodyMin = input.float(0.25, "   Thân nến tối thiểu (ATR)", minval = 0, step = 0.05, group = G7)
+float rCloseMin = input.float(0.65, "   Close location theo hướng (0–1)", minval = 0.5, maxval = 1, step = 0.05, group = G7)
+bool rUseDI = input.bool(false, "DI xác nhận hướng (độc lập ADX)", group = G7)
+string rReMode = input.string("OFF", "Re-entry sau vị thế lỗ có SL", options = ["OFF", "Cooldown", "Structure break"], group = G7)
+int rCooldown = input.int(20, "   Cooldown (nến từ khi nhận biết đóng)", minval = 1, maxval = 200, group = G7)
+int rReLookback = input.int(10, "   Break: rolling fallback (nến)", minval = 2, maxval = 100, group = G7)
+bool rLog = input.bool(true, "Log từng nến ứng viên khi flat (AUDIT2 CANDIDATE)", group = G7)
+
+const string G8 = "8. Giao diện & tín hiệu LIVE"
+bool showEMAs = input.bool(true, "Hiển thị EMA 9/20 trên chart chính", group = G8)
+bool showTrendEMA = input.bool(false, "Hiển thị EMA xu hướng (EMA200)", group = G8)
+bool showTradeLevels = input.bool(true, "Hiển thị Entry / SL / TP trên chart chính", group = G8)
+bool showSignalMarks = input.bool(true, "Hiển thị tín hiệu BUY / SELL trên nến", group = G8)
+bool showEarlyPreview = input.bool(true, "Hiển thị tín hiệu sớm realtime (có thể thay đổi)", group = G8)
+bool enablePreviewAlerts = input.bool(true, "Cảnh báo sớm realtime (có thể thay đổi)", group = G8)
+bool showRejectedMarks = input.bool(false, "Hiển thị tín hiệu bị bộ lọc chặn", group = G8)
+bool showPlanLabels = input.bool(true, "Nhãn Entry / SL / TP gắn với nến tín hiệu", group = G8)
+int keepPlanLabels = input.int(40, "Số nhãn giao dịch gần nhất giữ lại", minval = 10, maxval = 100, group = G8)
+bool showLivePanel = input.bool(true, "Bảng trạng thái LIVE gọn", group = G8)
+
+// ───────────────────────────── INDICATORS ─────────────────────────────
+float emaF = ta.ema(close, fastLen)
+float emaS = ta.ema(close, slowLen)
+float emaT = ta.ema(close, trendLen)
+float atr  = ta.atr(atrLen)
+[diPlus, diMinus, adx] = ta.dmi(adxLen, adxLen)
+
+float chopRange = ta.highest(high, chopLen) - ta.lowest(low, chopLen)
+float chopSum   = math.sum(ta.tr(true), chopLen)
+float chop      = chopRange > 0 ? 100.0 * math.log10(chopSum / chopRange) / math.log10(chopLen) : 100.0
+
+[htfC, htfE] = request.security(syminfo.tickerid, htfTF, [close[1], ta.ema(close, htfLen)[1]], lookahead = barmerge.lookahead_on)
+[pdh, pdl]   = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+float fxRaw  = request.currency_rate(currency.USD, syminfo.currency, ignore_invalid_currency = true)
+float fxRate = syminfo.currency == currency.USD ? 1.0 : fxRaw
+float qtyStep = qtyStepIn > 0 ? qtyStepIn : syminfo.mincontract
+float slipPx = modelSlipTicks * syminfo.mintick
+bool specOK = not na(fxRate) and fxRate > 0 and qtyStep > 0 and syminfo.pointvalue > 0 and syminfo.mintick > 0 and (not useHTF or timeframe.in_seconds(htfTF) > timeframe.in_seconds())
+
+float trailLow  = ta.lowest(low, trailSwN)
+float trailHigh = ta.highest(high, trailSwN)
+
+// ───────────────────────── CROSS & CỬA SỔ XÁC NHẬN ─────────────────────────
+bool crossUp  = ta.crossover(emaF, emaS)
+bool crossDn  = ta.crossunder(emaF, emaS)
+bool anyCross = crossUp or crossDn
+int  xInWin   = int(math.sum(anyCross ? 1.0 : 0.0, whipLen))
+int  prevX    = xInWin - (anyCross ? 1 : 0)
+
+var int  upBar   = na
+var int  dnBar   = na
+var int  upPrevX = 0
+var int  dnPrevX = 0
+var bool upUsed  = true
+var bool dnUsed  = true
+if crossUp
+    upBar   := bar_index
+    upPrevX := prevX
+    upUsed  := false
+if crossDn
+    dnBar   := bar_index
+    dnPrevX := prevX
+    dnUsed  := false
+
+bool upWin = not upUsed and not na(upBar) and bar_index - upBar <= sigWindow and emaF > emaS
+bool dnWin = not dnUsed and not na(dnBar) and bar_index - dnBar <= sigWindow and emaF < emaS
+
+// ───────────────────────── VÙNG CẢN S/R (PIVOT) ─────────────────────────
+var array<float> lvP = array.new<float>()
+var array<int>   lvB = array.new<int>()
+float ph = ta.pivothigh(high, pivLen, pivLen)
+float pl = ta.pivotlow(low, pivLen, pivLen)
+if not na(ph)
+    lvP.push(ph)
+    lvB.push(bar_index - pivLen)
+if not na(pl)
+    lvP.push(pl)
+    lvB.push(bar_index - pivLen)
+while lvP.size() > 80
+    lvP.shift()
+    lvB.shift()
+
+// Mức S/R gần nhất phía trên px
+f_above(float px) =>
+    float best = na
+    int n = lvP.size()
+    if n > 0
+        for i = 0 to n - 1
+            float v = lvP.get(i)
+            if v > px and bar_index - lvB.get(i) <= zoneAge
+                best := na(best) ? v : math.min(best, v)
+    if usePDHL
+        if not na(pdh) and pdh > px
+            best := na(best) ? pdh : math.min(best, pdh)
+        if not na(pdl) and pdl > px
+            best := na(best) ? pdl : math.min(best, pdl)
+    best
+
+// Mức S/R gần nhất phía dưới px
+f_below(float px) =>
+    float best = na
+    int n = lvP.size()
+    if n > 0
+        for i = 0 to n - 1
+            float v = lvP.get(i)
+            if v < px and bar_index - lvB.get(i) <= zoneAge
+                best := na(best) ? v : math.max(best, v)
+    if usePDHL
+        if not na(pdh) and pdh < px
+            best := na(best) ? pdh : math.max(best, pdh)
+        if not na(pdl) and pdl < px
+            best := na(best) ? pdl : math.max(best, pdl)
+    best
+
+// ───────────────────────── STOP LOSS: SWING GẦN NHẤT ─────────────────────────
+f_swingStopLong(int str, int lookback) =>
+    int idx = na
+    for i = str to lookback
+        bool piv = true
+        for j = 1 to str
+            if low[i - j] < low[i] or low[i + j] < low[i]
+                piv := false
+                break
+        if piv
+            idx := i
+            break
+    int upto = na(idx) ? lookback : idx
+    float m = low
+    for k = 1 to upto
+        m := math.min(m, low[k])
+    m
+
+f_swingStopShort(int str, int lookback) =>
+    int idx = na
+    for i = str to lookback
+        bool piv = true
+        for j = 1 to str
+            if high[i - j] > high[i] or high[i + j] > high[i]
+                piv := false
+                break
+        if piv
+            idx := i
+            break
+    int upto = na(idx) ? lookback : idx
+    float m = high
+    for k = 1 to upto
+        m := math.max(m, high[k])
+    m
+
+float swLow  = f_swingStopLong(swingStr, slLookback) - slBufATR * atr
+float swHigh = f_swingStopShort(swingStr, slLookback) + slBufATR * atr
+float riskL  = math.max(close - swLow, minSLATR * atr)
+float riskS  = math.max(swHigh - close, minSLATR * atr)
+float slL    = close - riskL
+float slS    = close + riskS
+bool  slOKL  = riskL > 0 and riskL <= maxSLATR * atr
+bool  slOKS  = riskS > 0 and riskS <= maxSLATR * atr
+
+// ─────────────────────────────── BỘ LỌC ───────────────────────────────
+bool ready  = bar_index > math.max(trendLen, slLookback + swingStr + 5)
+bool adxOK  = not useADX or adx >= adxMin
+bool chopOK = not useChop or chop <= chopMax
+bool sessOK = not useSess or not na(time(timeframe.period, sessStr, sessTZ))
+
+float diff  = emaF - emaS
+bool sepL   = not useSep or (diff >= sepMin * atr and diff > diff[1])
+bool sepS   = not useSep or (-diff >= sepMin * atr and diff < diff[1])
+bool whipL  = not useWhip or upPrevX <= maxPrevX
+bool whipS  = not useWhip or dnPrevX <= maxPrevX
+bool trendL = not useTrend or close > emaT
+bool trendS = not useTrend or close < emaT
+bool htfL   = not useHTF or htfC > htfE
+bool htfS   = not useHTF or htfC < htfE
+bool candleL = not needBeyond or (close > emaF and close > emaS and close > open)
+bool candleS = not needBeyond or (close < emaF and close < emaS and close < open)
+
+float resL  = f_above(close)
+float supS  = f_below(close)
+bool roomOKL = not useRoom or na(resL) or (resL - close) >= minRoomR * riskL
+bool roomOKS = not useRoom or na(supS) or (close - supS) >= minRoomR * riskS
+
+bool baseL    = ready and allowLong and upWin and candleL
+bool baseS    = ready and allowShort and dnWin and candleS
+bool oldLongSig  = baseL and adxOK and chopOK and sessOK and sepL and whipL and trendL and htfL and slOKL and roomOKL
+bool oldShortSig = baseS and adxOK and chopOK and sessOK and sepS and whipS and trendS and htfS and slOKS and roomOKS
+
+// P1 features. Pivot values enter state ONLY on the confirmation bar.
+float rPH = ta.pivothigh(high, rPivot, rPivot)
+float rPL = ta.pivotlow(low, rPivot, rPivot)
+var float rH1 = na
+var float rH2 = na
+var float rL1 = na
+var float rL2 = na
+var int rHB1 = na
+var int rHB2 = na
+var int rLB1 = na
+var int rLB2 = na
+if barstate.isconfirmed
+    if not na(rPH)
+        rH2 := rH1
+        rHB2 := rHB1
+        rH1 := rPH
+        rHB1 := bar_index - rPivot
+    if not na(rPL)
+        rL2 := rL1
+        rLB2 := rLB1
+        rL1 := rPL
+        rLB1 := bar_index - rPivot
+bool rStructReady = not na(rHB2) and not na(rLB2) and bar_index - rHB2 <= rAge and bar_index - rLB2 <= rAge
+bool rBull = rStructReady and rH1 > rH2 and rL1 > rL2
+bool rBear = rStructReady and rH1 < rH2 and rL1 < rL2
+string rStructState = not rStructReady ? "UNKNOWN" : rBull ? "BULL" : rBear ? "BEAR" : "MIXED"
+// Soft allows mixed/unknown; strict requires fresh confirmed HH/HL or LH/LL.
+bool rStructL = rStructure == "OFF" or (rStructure == "Soft" ? not rBear : rBull)
+bool rStructS = rStructure == "OFF" or (rStructure == "Soft" ? not rBull : rBear)
+float rSlopeF = atr > 0 ? (emaF - emaF[rSlopeN]) / (rSlopeN * atr) : na
+float rSlopeS = atr > 0 ? (emaS - emaS[rSlopeN]) / (rSlopeN * atr) : na
+float rSlopeT = atr > 0 ? (emaT - emaT[rTrendN]) / (rTrendN * atr) : na
+bool rSlopeL = rSlopeMode == "OFF" or (rSlopeS > rSlopeMin and (rSlopeMode == "EMA20" or rSlopeF > rSlopeMin))
+bool rSlopeSOK = rSlopeMode == "OFF" or (rSlopeS < -rSlopeMin and (rSlopeMode == "EMA20" or rSlopeF < -rSlopeMin))
+bool rTrendL = not rUseTrendSlope or rSlopeT > 0
+bool rTrendS = not rUseTrendSlope or rSlopeT < 0
+float rExt = atr > 0 ? math.abs(close - emaF) / atr : na
+bool rExtOK = not rUseExt or rExt <= rExtMax
+float rBody = atr > 0 ? math.abs(close - open) / atr : na
+float rCL = high > low ? (close - low) / (high - low) : na
+bool rMomL = not rUseMom or (close > open and rBody >= rBodyMin and rCL >= rCloseMin)
+bool rMomS = not rUseMom or (close < open and rBody >= rBodyMin and 1.0 - rCL >= rCloseMin)
+bool rDIL = not rUseDI or diPlus > diMinus
+bool rDIS = not rUseDI or diMinus > diPlus
+float rRollH = ta.highest(high, rReLookback)
+float rRollL = ta.lowest(low, rReLookback)
+var int rLossBarL = na
+var int rLossBarS = na
+var float rBreakL = na
+var float rBreakS = na
+var bool rLockL = false
+var bool rLockS = false
+var bool pHadSL = false
+var int rCandidateBars = 0
+var int rRejectedBars = 0
+var int rAcceptedBars = 0
+var int rNewGateRejected = 0
+var string rLastReject = "—"
+
+// ─────────────────────────── P0 EXECUTION STATE ───────────────────────────
+// inPos means an order lifecycle is tracked, not necessarily a filled position.
+var bool inPos = false
+var bool pFilled = false
+var bool pClosing = false
+var bool pRecovery = false
+var int pDir = 0
+var int pBar = na
+var float pSignal = na
+var float pEntry = na
+var float pSL0 = na
+var float pSL = na
+var float pRisk = na
+var float pTP1 = na
+var float pRunTP = na
+var float pZone = na
+var float pExt = na
+var float pQty0 = na
+var float pPart = na
+var float pRun = na
+var float pPartLeft = na
+var float pRunLeft = na
+var float pRiskCash = na
+var float pBudget = na
+var float pFX = na
+var float pNP0 = na
+var int pKey = na
+var int pEntryTime = na
+var int pExitTime = na
+var float pRoom = na
+var float pRoomFillRef = na
+var float pNearest = na
+var float pATR = na
+var float pPlanRisk = na
+var float pPlanQty = na
+var float pPlanEntry = na
+var float pAllIn = na
+var float pLegProfit = 0.0
+var float pLegFee = 0.0
+var float pLegQty = 0.0
+var int pLegN = 0
+var bool pAudit = false
+var int stUnowned = 0
+var int stLegGap = 0
+var int stExitQtyMismatch = 0
+var int stOverLoss = 0
+var float stClosedDelta = 0.0
+var bool pTP1Hit = false
+var bool pPartStopped = false
+var bool pNoSplit = false
+var int seenClosed = 0
+var int stN = 0
+var int stW = 0
+var int stL = 0
+var int stBE = 0
+var int stRejected = 0
+var int stRecovery = 0
+var int stMismatch = 0
+var int stOverBudget = 0
+var int stNoSplit = 0
+var int stValidR = 0
+var int stQtyMismatch = 0
+var float stSumR = 0.0
+var float stNet = 0.0
+
+f_down(float px) => math.floor(px / syminfo.mintick + 1e-8) * syminfo.mintick
+f_up(float px) => math.ceil(px / syminfo.mintick - 1e-8) * syminfo.mintick
+f_stop(float px, int d) => d == 1 ? f_down(px) : f_up(px)
+f_target(float px, int d) => d == 1 ? f_up(px) : f_down(px)
+f_runner(float entry, float risk, float zone, int d) =>
+    float fixedTP = entry + d * runR * risk
+    bool zoneOK = not na(zone) and d * (zone - entry) > (tp1R + 0.25) * risk
+    float chosen = runMode == "Chỉ trailing" ? na : runMode == "R cố định" or not zoneOK ? fixedTP : zone
+    na(chosen) ? na : f_target(chosen, d)
+f_qty(float budget, float dist) =>
+    float unitRisk = (dist + slipPx + extraStopPx) * syminfo.pointvalue / fxRate + feeReserve
+    specOK and unitRisk > 0 and budget > 0 ? math.floor(budget / unitRisk / qtyStep) * qtyStep : 0.0
+f_txt(float v) => na(v) ? "NA" : str.tostring(v, "#.########")
+f_price(float v) => na(v) ? "—" : str.tostring(v, format.mintick)
+var array<label> planLabels = array.new<label>()
+f_audit(int t) => auditLog and t >= auditFrom and t < auditTo
+f_fields(array<string> fields) => "AUDIT2," + array.join(fields, ",")
+f_emit(array<string> fields) => log.info(f_fields(fields))
+if barstate.isfirst and auditLog
+    f_emit(array.from("META", "3.1", syminfo.tickerid, timeframe.period, syminfo.timezone, syminfo.currency, f_txt(syminfo.mintick), f_txt(syminfo.pointvalue), f_txt(syminfo.mincontract), f_txt(qtyStep), f_txt(riskPct), str.tostring(modelSlipTicks), f_txt(extraStopPx), f_txt(feeReserve), f_txt(strategy.initial_capital), str.tostring(auditFrom), str.tostring(auditTo)))
+if barstate.isfirst and auditLog
+    f_emit(array.from("RESEARCH_CONFIG", rStructure, str.tostring(rPivot), str.tostring(rAge), rSlopeMode, str.tostring(rSlopeN), f_txt(rSlopeMin), str.tostring(rUseTrendSlope), str.tostring(rTrendN), str.tostring(rUseExt), f_txt(rExtMax), str.tostring(rUseMom), f_txt(rBodyMin), f_txt(rCloseMin), str.tostring(rUseDI), rReMode, str.tostring(rCooldown), str.tostring(rReLookback), str.tostring(useSep), f_txt(sepMin), str.tostring(useWhip), str.tostring(maxPrevX), str.tostring(whipLen), str.tostring(useRoom), f_txt(minRoomR), f_txt(maxSLATR)))
+float epsQ = math.max(nz(qtyStep) * 1e-6, 1e-10)
+
+// Reconcile every closed leg, including a position that opened and fully closed
+// between two regular calculations. Never infer a partial TP from size or OHLC.
+int ct = strategy.closedtrades
+int firstNew = ct > 0 ? math.max(seenClosed, strategy.closedtrades.first_index) : seenClosed
+bool hasNewLeg = ct > firstNew
+if firstNew > seenClosed and barstate.isconfirmed
+    stLegGap += firstNew - seenClosed
+    if auditLog
+        log.warning("AUDIT2,GAP," + str.tostring(seenClosed) + "," + str.tostring(firstNew))
+if hasNewLeg and barstate.isconfirmed
+    for i = firstNew to ct - 1
+        string eid = strategy.closedtrades.exit_id(i)
+        string why = strategy.closedtrades.exit_comment(i)
+        float legQty = math.abs(strategy.closedtrades.size(i))
+        bool own = inPos and strategy.closedtrades.entry_bar_index(i) == pBar
+        if own
+            pEntryTime := strategy.closedtrades.entry_time(i)
+            pExitTime := na(pExitTime) ? strategy.closedtrades.exit_time(i) : math.max(pExitTime, strategy.closedtrades.exit_time(i))
+            pLegProfit += strategy.closedtrades.profit(i)
+            pLegFee += strategy.closedtrades.commission(i)
+            pLegQty += legQty
+            pLegN += 1
+            if why == "SL" or why == "RECOVERY_SL"
+                pHadSL := true
+            if eid == "TP1"
+                pPartLeft := math.max(0.0, pPartLeft - legQty)
+                if why == "TP1"
+                    pTP1Hit := true
+                else
+                    pPartStopped := true
+            if eid == "RUN"
+                pRunLeft := math.max(0.0, pRunLeft - legQty)
+        else
+            stUnowned += 1
+        if (own and pAudit) or (not own and f_audit(strategy.closedtrades.entry_time(i)))
+            f_emit(array.from("LEG", own ? str.tostring(pKey) : "NA", str.tostring(i), str.tostring(strategy.closedtrades.entry_time(i)), str.tostring(strategy.closedtrades.exit_time(i)), strategy.closedtrades.entry_id(i), eid, na(why) ? "NA" : why, f_txt(legQty), f_txt(strategy.closedtrades.entry_price(i)), f_txt(strategy.closedtrades.exit_price(i)), f_txt(strategy.closedtrades.profit(i)), f_txt(strategy.closedtrades.commission(i)), f_txt(strategy.closedtrades.max_runup(i)), f_txt(strategy.closedtrades.max_drawdown(i)), own ? f_txt(pSL) : "NA", own ? f_txt(pTP1) : "NA", own ? f_txt(pRunTP) : "NA"))
+if barstate.isconfirmed
+    seenClosed := ct
+
+// Actual fill is observable at the next regular calculation (or via closed leg).
+// Initial brackets were already submitted on the signal bar at the planned prices.
+if inPos and not pFilled and bar_index > pBar and barstate.isconfirmed
+    float actual = strategy.position_size != 0 ? strategy.position_avg_price : na
+    float actualQty = math.abs(strategy.position_size)
+    if hasNewLeg
+        for i = firstNew to ct - 1
+            if strategy.closedtrades.entry_bar_index(i) == pBar
+                if na(actual)
+                    actual := strategy.closedtrades.entry_price(i)
+                actualQty += math.abs(strategy.closedtrades.size(i))
+    if not na(actual)
+        float delta = actual - pEntry
+        if math.abs(delta) > syminfo.mintick * 0.1
+            stMismatch += 1
+        pFilled := true
+        if math.abs(actualQty - pQty0) > epsQ
+            stQtyMismatch += 1
+            if auditLog
+                log.warning("QTY_MISMATCH,{0},{1},{2}", pBar, f_txt(pQty0), f_txt(actualQty))
+        pQty0 := actualQty
+        pEntry := actual
+        pRisk := pDir * (pEntry - pSL0)
+        pRiskCash := pRisk > 0 ? pQty0 * pRisk * syminfo.pointvalue / pFX : na
+        float allIn = pRisk > 0 ? pRiskCash + pQty0 * ((slipPx + extraStopPx) * syminfo.pointvalue / pFX + feeReserve) : na
+        pAllIn := allIn
+        if strategy.position_size != 0 and strategy.opentrades > 0
+            pEntryTime := strategy.opentrades.entry_time(0)
+        pRoomFillRef := pRisk > 0 and not na(pNearest) ? pDir * (pNearest - pEntry) / pRisk : na
+        if not na(allIn) and allIn > pBudget + 1e-7
+            stOverBudget += 1
+        pExt := pEntry
+        // Rebase unfilled targets only; already executed orders cannot be changed.
+        if pRisk > 0
+            if not pTP1Hit and not pPartStopped
+                pTP1 := f_target(pEntry + pDir * tp1R * pRisk, pDir)
+            if pRunLeft > epsQ
+                pRunTP := f_runner(pEntry, pRisk, pZone, pDir)
+        if pAudit
+            f_emit(array.from("FILL", str.tostring(pKey), str.tostring(pEntryTime), f_txt(pEntry), f_txt(delta), f_txt(pQty0), f_txt(pRisk), f_txt(pRiskCash), f_txt(allIn), f_txt(pBudget), f_txt(pRoomFillRef), f_txt(pTP1), f_txt(pRunTP)))
+    else if strategy.position_size == 0
+        // Market order failed to produce a fill by the next calculation.
+        strategy.cancel_all()
+        stRejected += 1
+        if auditLog
+            log.warning("AUDIT2,NO_FILL," + str.tostring(pKey) + "," + str.tostring(pBar))
+        inPos := false
+
+// Aggregate net PnL by original entry, not by exit leg. R excludes costs in
+// denominator (actual fill-to-initial-stop cash); net PnL includes emulator costs.
+if inPos and pFilled and strategy.position_size == 0 and bar_index > pBar and barstate.isconfirmed
+    float pnl = strategy.netprofit - pNP0
+    float r = not na(pRiskCash) and pRiskCash > 0 ? pnl / pRiskCash : na
+    stN += 1
+    stNet += pnl
+    if not na(r)
+        stSumR += r
+        stValidR += 1
+    if pnl > 0
+        stW += 1
+    else if pnl < 0
+        stL += 1
+    else
+        stBE += 1
+    // Same-direction lock only after a net losing position with an actual SL leg.
+    // Snapshot a reference known at close detection; no same-bar unlock.
+    if pnl < 0 and pHadSL
+        if pDir == 1
+            rLossBarL := bar_index
+            rBreakL := not na(rHB1) and bar_index - rHB1 <= rAge ? math.max(rH1, close) : rRollH
+            rLockL := true
+        else if pDir == -1
+            rLossBarS := bar_index
+            rBreakS := not na(rLB1) and bar_index - rLB1 <= rAge ? math.min(rL1, close) : rRollL
+            rLockS := true
+    stClosedDelta := strategy.netprofit - stNet
+    if math.abs(pLegQty - pQty0) > epsQ
+        stExitQtyMismatch += 1
+    if -pnl > pBudget + 1e-7
+        stOverLoss += 1
+    if pAudit
+        f_emit(array.from("POSITION", str.tostring(pKey), str.tostring(pEntryTime), str.tostring(pExitTime), str.tostring(pDir), f_txt(pSignal), f_txt(pPlanEntry), f_txt(pEntry), f_txt(pSL0), f_txt(pSL), f_txt(pTP1), f_txt(pRunTP), f_txt(pPlanQty), f_txt(pQty0), f_txt(pLegQty), f_txt(pRiskCash), f_txt(pAllIn), f_txt(pBudget), f_txt(pnl), f_txt(r), f_txt(pLegProfit), f_txt(pLegFee), str.tostring(pLegN), f_txt(pRoom), f_txt(pRoomFillRef), f_txt(pPlanRisk / pATR), f_txt(pRisk / pATR), str.tostring(pTP1Hit), str.tostring(pNoSplit), str.tostring(pRecovery), f_txt(stClosedDelta)))
+    strategy.cancel_all()
+    inPos := false
+    pFilled := false
+    pDir := 0
+    pTP1Hit := false
+
+// Manage only confirmed open positions, at normal bar-close calculation.
+if inPos and pFilled and strategy.position_size != 0 and bar_index > pBar and not pClosing and barstate.isconfirmed
+    float liveQty = math.abs(strategy.position_size)
+    if not pRecovery and (math.abs(liveQty - (pPartLeft + pRunLeft)) > epsQ or pRisk <= 0)
+        // Unknown/margin/partial fill: retain a protective stop, do not pretend TP1.
+        strategy.cancel("TP1")
+        strategy.cancel("RUN")
+        pRecovery := true
+        stRecovery += 1
+        if auditLog
+            log.warning("RECOVERY,{0},{1},{2}", pBar, f_txt(liveQty), f_txt(pPartLeft + pRunLeft))
+    if not pRecovery
+        pExt := pDir == 1 ? math.max(pExt, high) : math.min(pExt, low)
+        // Only the explicit no-partial mode uses a price threshold, not a fill.
+        if tp1Pct == 0 and not pTP1Hit
+            pTP1Hit := pDir == 1 ? high >= pTP1 : low <= pTP1
+        if pTP1Hit
+            float nsl = pSL
+            float be = pEntry + pDir * beOffR * pRisk
+            nsl := pDir == 1 ? math.max(nsl, be) : math.min(nsl, be)
+            if trailMode == "R-Step"
+                int k = int(math.floor(pDir * (pExt - pEntry) / pRisk))
+                if k >= 2
+                    float st = pEntry + pDir * (k - 1) * pRisk
+                    nsl := pDir == 1 ? math.max(nsl, st) : math.min(nsl, st)
+            else if trailMode == "Swing"
+                float sw = pDir == 1 ? trailLow - slBufATR * atr : trailHigh + slBufATR * atr
+                nsl := pDir == 1 ? math.max(nsl, sw) : math.min(nsl, sw)
+            else if trailMode == "ATR"
+                float at = pExt - pDir * trailATRm * atr
+                nsl := pDir == 1 ? math.max(nsl, at) : math.min(nsl, at)
+            float rounded = f_stop(nsl, pDir)
+            pSL := pDir == 1 ? math.max(pSL, rounded) : math.min(pSL, rounded)
+    if exitOnOpp and ((pDir == 1 and crossDn) or (pDir == -1 and crossUp))
+        strategy.cancel_all()
+        strategy.close_all(comment = "EMA cắt ngược")
+        pClosing := true
+
+// Evaluate the new gates AFTER reconciling closed legs and position state.
+if barstate.isconfirmed
+    if rLockL and bar_index > rLossBarL and not na(rBreakL) and close > rBreakL
+        rLockL := false
+    if rLockS and bar_index > rLossBarS and not na(rBreakS) and close < rBreakS
+        rLockS := false
+bool rReL = rReMode == "OFF" or (rReMode == "Cooldown" ? (na(rLossBarL) or bar_index - rLossBarL >= rCooldown) : not rLockL)
+bool rReS = rReMode == "OFF" or (rReMode == "Cooldown" ? (na(rLossBarS) or bar_index - rLossBarS >= rCooldown) : not rLockS)
+bool rGateL = rStructL and rSlopeL and rTrendL and rExtOK and rMomL and rDIL and rReL
+bool rGateS = rStructS and rSlopeSOK and rTrendS and rExtOK and rMomS and rDIS and rReS
+bool longSig = oldLongSig and rGateL
+bool shortSig = oldShortSig and rGateS
+
+// Realtime preview state is separate from the strategy's confirmed state.
+// varip remembers an EMA cross during the currently forming realtime bar.
+varip int rtBarIndex = na
+varip int rtUpBar = na
+varip int rtDnBar = na
+varip int rtUpPrevX = 0
+varip int rtDnPrevX = 0
+varip bool rtUpUsed = true
+varip bool rtDnUsed = true
+varip int rtLongAlertBar = na
+varip int rtShortAlertBar = na
+
+if barstate.isrealtime and (na(rtBarIndex) or rtBarIndex != bar_index)
+    rtBarIndex := bar_index
+    rtUpBar := upBar
+    rtDnBar := dnBar
+    rtUpPrevX := upPrevX
+    rtDnPrevX := dnPrevX
+    rtUpUsed := upUsed
+    rtDnUsed := dnUsed
+
+if barstate.isrealtime and not barstate.isconfirmed
+    if crossUp
+        rtUpBar := bar_index
+        rtUpPrevX := prevX
+        rtUpUsed := false
+    if crossDn
+        rtDnBar := bar_index
+        rtDnPrevX := prevX
+        rtDnUsed := false
+
+bool rtUpWin = not rtUpUsed and not na(rtUpBar) and bar_index - rtUpBar <= sigWindow and emaF > emaS
+bool rtDnWin = not rtDnUsed and not na(rtDnBar) and bar_index - rtDnBar <= sigWindow and emaF < emaS
+bool rtBaseL = ready and allowLong and rtUpWin and candleL
+bool rtBaseS = ready and allowShort and rtDnWin and candleS
+bool rtWhipL = not useWhip or rtUpPrevX <= maxPrevX
+bool rtWhipS = not useWhip or rtDnPrevX <= maxPrevX
+bool rtOldLongSig = rtBaseL and adxOK and chopOK and sessOK and sepL and rtWhipL and trendL and htfL and slOKL and roomOKL
+bool rtOldShortSig = rtBaseS and adxOK and chopOK and sessOK and sepS and rtWhipS and trendS and htfS and slOKS and roomOKS
+bool previewLong = barstate.isrealtime and not barstate.isconfirmed and not inPos and strategy.position_size == 0 and specOK and rtOldLongSig and rGateL
+bool previewShort = barstate.isrealtime and not barstate.isconfirmed and not inPos and strategy.position_size == 0 and specOK and rtOldShortSig and rGateS
+
+f_reason(bool ok, string tag) => ok ? "" : tag + "|"
+// Candidate = original cross window + confirmation candle while flat, not a trade.
+// Multiple candidate bars per cross are expected. Log all failed gates, not only first.
+if not inPos and strategy.position_size == 0 and barstate.isconfirmed and (baseL or baseS)
+    int cd = baseL ? 1 : -1
+    bool cOld = cd == 1 ? oldLongSig : oldShortSig
+    bool cNew = cd == 1 ? rGateL : rGateS
+    bool cPass = cOld and cNew and specOK
+    string reasons = f_reason(adxOK, "ADX") + f_reason(chopOK, "CHOP") + f_reason(sessOK, "SESSION") + f_reason(cd == 1 ? sepL : sepS, "SEPARATION") + f_reason(cd == 1 ? whipL : whipS, "WHIPSAW") + f_reason(cd == 1 ? trendL : trendS, "EMA_TREND") + f_reason(cd == 1 ? htfL : htfS, "HTF") + f_reason(cd == 1 ? slOKL : slOKS, "ATR_SL") + f_reason(cd == 1 ? roomOKL : roomOKS, "ROOM")
+    reasons := reasons + f_reason(cd == 1 ? rStructL : rStructS, "STRUCTURE") + f_reason(cd == 1 ? rSlopeL : rSlopeSOK, "SLOPE") + f_reason(cd == 1 ? rTrendL : rTrendS, "TREND_SLOPE") + f_reason(rExtOK, "EXTENSION") + f_reason(cd == 1 ? rMomL : rMomS, "MOMENTUM") + f_reason(cd == 1 ? rDIL : rDIS, "DI") + f_reason(cd == 1 ? rReL : rReS, "REENTRY") + f_reason(specOK, "SPEC")
+    rCandidateBars += 1
+    if cPass
+        rAcceptedBars += 1
+    else
+        rRejectedBars += 1
+        rLastReject := reasons
+    if cOld and not cNew
+        rNewGateRejected += 1
+    float cr = cd == 1 ? riskL : riskS
+    float cz = cd == 1 ? resL : supS
+    float cRoom = cr > 0 and not na(cz) ? cd * (cz - close) / cr : na
+    if rLog and f_audit(time_close)
+        f_emit(array.from("CANDIDATE", str.tostring(time_close), str.tostring(bar_index), str.tostring(cd), str.tostring(cd == 1 ? upBar : dnBar), cPass ? "GATES_PASS" : "REJECT", cPass ? "NONE" : reasons, str.tostring(cOld), f_txt(close), f_txt(atr), f_txt(atr > 0 ? math.abs(diff) / atr : na), f_txt(rSlopeF), f_txt(rSlopeS), f_txt(rSlopeT), rStructState, f_txt(rH1), f_txt(rH2), f_txt(rL1), f_txt(rL2), f_txt(rExt), f_txt(rBody), f_txt(cd == 1 ? rCL : 1.0 - rCL), f_txt(cRoom), f_txt(atr > 0 ? cr / atr : na), str.tostring(cd == 1 ? upPrevX : dnPrevX), f_txt(chop), f_txt(adx), f_txt(diPlus), f_txt(diMinus), str.tostring(cd == 1 ? rLossBarL : rLossBarS), f_txt(cd == 1 ? rBreakL : rBreakS), str.tostring(cd == 1 ? rLockL : rLockS)))
+
+// Entry sizing, orders, brackets and exit engine below remain P0.002.
+bool didLong = false
+bool didShort = false
+float riskCashNow = (compound ? strategy.equity : strategy.initial_capital) * riskPct / 100.0
+
+// Build live preview prices with the same sizing/stop/target formulas as the confirmed entry.
+float lPreviewEntry = math.round_to_mintick(close + slipPx)
+float lPreviewStop = f_stop(slL, 1)
+float lPreviewRisk = lPreviewEntry - lPreviewStop
+float lPreviewQty = lPreviewRisk > 0 ? f_qty(riskCashNow, lPreviewRisk) : 0.0
+float lPreviewZone = lPreviewRisk > 0 ? f_above(lPreviewEntry + (tp1R + 0.25) * lPreviewRisk) : na
+float lPreviewTP1 = lPreviewRisk > 0 ? f_target(lPreviewEntry + tp1R * lPreviewRisk, 1) : na
+float lPreviewTP2 = lPreviewRisk > 0 ? f_runner(lPreviewEntry, lPreviewRisk, lPreviewZone, 1) : na
+bool previewLongReady = previewLong and lPreviewRisk > 0 and lPreviewQty >= qtyStep - epsQ
+
+float sPreviewEntry = math.round_to_mintick(close - slipPx)
+float sPreviewStop = f_stop(slS, -1)
+float sPreviewRisk = sPreviewStop - sPreviewEntry
+float sPreviewQty = sPreviewRisk > 0 ? f_qty(riskCashNow, sPreviewRisk) : 0.0
+float sPreviewZone = sPreviewRisk > 0 ? f_below(sPreviewEntry - (tp1R + 0.25) * sPreviewRisk) : na
+float sPreviewTP1 = sPreviewRisk > 0 ? f_target(sPreviewEntry - tp1R * sPreviewRisk, -1) : na
+float sPreviewTP2 = sPreviewRisk > 0 ? f_runner(sPreviewEntry, sPreviewRisk, sPreviewZone, -1) : na
+bool previewShortReady = previewShort and sPreviewRisk > 0 and sPreviewQty >= qtyStep - epsQ
+
+// Early alerts are heads-up only. They can disappear before candle close and do NOT place strategy orders.
+if enablePreviewAlerts and previewLongReady and (na(rtLongAlertBar) or rtLongAlertBar != bar_index)
+    string lPreviewMsg = "EARLY PREVIEW — NOT CONFIRMED | BUY " + syminfo.ticker +
+         " | TF " + timeframe.period + " | Price " + f_price(close) +
+         " | Entry plan " + f_price(lPreviewEntry) + " | SL " + f_price(lPreviewStop) +
+         " | TP1 " + f_price(lPreviewTP1) + " | TP2 " + f_price(lPreviewTP2) +
+         " | Qty " + f_txt(lPreviewQty) + " | Wait for candle close to confirm."
+    alert(lPreviewMsg, alert.freq_all)
+    rtLongAlertBar := bar_index
+
+if enablePreviewAlerts and previewShortReady and (na(rtShortAlertBar) or rtShortAlertBar != bar_index)
+    string sPreviewMsg = "EARLY PREVIEW — NOT CONFIRMED | SELL " + syminfo.ticker +
+         " | TF " + timeframe.period + " | Price " + f_price(close) +
+         " | Entry plan " + f_price(sPreviewEntry) + " | SL " + f_price(sPreviewStop) +
+         " | TP1 " + f_price(sPreviewTP1) + " | TP2 " + f_price(sPreviewTP2) +
+         " | Qty " + f_txt(sPreviewQty) + " | Wait for candle close to confirm."
+    alert(sPreviewMsg, alert.freq_all)
+    rtShortAlertBar := bar_index
+
+if not inPos and strategy.position_size == 0 and barstate.isconfirmed and specOK
+    int d = longSig ? 1 : shortSig ? -1 : 0
+    if d != 0
+        float planned = math.round_to_mintick(close + d * slipPx)
+        float sl = f_stop(d == 1 ? slL : slS, d)
+        float dist = d * (planned - sl)
+        float q = dist > 0 ? f_qty(riskCashNow, dist) : 0.0
+        if q >= qtyStep - epsQ and q > 0
+            int units = int(math.round(q / qtyStep))
+            int partUnits = int(math.floor(units * tp1Pct / 100.0))
+            // For a requested partial but indivisible position, full TP1 is the
+            // explicit P0 fallback. Not a proven optimal exit policy.
+            pNoSplit := tp1Pct > 0 and tp1Pct < 100 and partUnits == 0
+            if pNoSplit
+                partUnits := units
+                stNoSplit += 1
+            pPart := partUnits * qtyStep
+            pRun := (units - partUnits) * qtyStep
+            pPartLeft := pPart
+            pRunLeft := pRun
+            inPos := true
+            pFilled := false
+            pClosing := false
+            pRecovery := false
+            pTP1Hit := false
+            pPartStopped := false
+            pHadSL := false
+            pDir := d
+            pBar := bar_index
+            pSignal := close
+            pKey := time_close
+            pEntryTime := na
+            pExitTime := na
+            pAudit := f_audit(pKey)
+            pATR := atr
+            pPlanRisk := d == 1 ? riskL : riskS
+            pNearest := d == 1 ? resL : supS
+            pRoom := not na(pNearest) and pPlanRisk > 0 ? d * (pNearest - close) / pPlanRisk : na
+            pRoomFillRef := na
+            pPlanQty := q
+            pPlanEntry := planned
+            pAllIn := na
+            pLegProfit := 0.0
+            pLegFee := 0.0
+            pLegQty := 0.0
+            pLegN := 0
+            pEntry := planned
+            pSL0 := sl
+            pSL := sl
+            pRisk := dist
+            pTP1 := f_target(planned + d * tp1R * dist, d)
+            pExt := planned
+            pQty0 := q
+            pFX := fxRate
+            pBudget := riskCashNow
+            pRiskCash := q * dist * syminfo.pointvalue / pFX
+            pNP0 := strategy.netprofit
+            pZone := d == 1 ? f_above(planned + (tp1R + 0.25) * dist) : f_below(planned - (tp1R + 0.25) * dist)
+            pRunTP := pRun > epsQ ? f_runner(planned, dist, pZone, d) : na
+            if showPlanLabels
+                string planText = (d == 1 ? "BUY" : "SELL") +
+                     "\nE " + f_price(planned) +
+                     "\nSL " + f_price(sl) +
+                     "\nT1 " + f_price(pTP1) +
+                     "\nT2 " + f_price(pRunTP)
+                label planLabel = label.new(
+                     bar_index, na, planText, xloc = xloc.bar_index,
+                     yloc = d == 1 ? yloc.belowbar : yloc.abovebar,
+                     style = d == 1 ? label.style_label_up : label.style_label_down,
+                     color = d == 1 ? color.new(color.teal, 0) : color.new(color.red, 0),
+                     textcolor = color.white, size = size.small, force_overlay = true)
+                array.push(planLabels, planLabel)
+                if array.size(planLabels) > keepPlanLabels
+                    label.delete(array.shift(planLabels))
+            if d == 1
+                strategy.entry("Long", strategy.long, qty = q, comment = "BUY")
+                upUsed := true
+                didLong := true
+            else
+                strategy.entry("Short", strategy.short, qty = q, comment = "SELL")
+                dnUsed := true
+                didShort := true
+            if pAudit
+                f_emit(array.from("ORDER", str.tostring(pKey), str.tostring(pBar), str.tostring(d), f_txt(close), f_txt(planned), f_txt(sl), f_txt(q), f_txt(pPart), f_txt(pRun), f_txt(pBudget), f_txt(pTP1), f_txt(pRunTP), f_txt(pATR), f_txt(pPlanRisk), f_txt(pNearest), f_txt(pRoom), f_txt(q * ((dist + slipPx + extraStopPx) * syminfo.pointvalue / pFX + feeReserve)), f_txt(pFX)))
+            // Confirmed-close signal alert. Planned prices are a reference, not a broker fill guarantee.
+            string sideText = d == 1 ? "BUY" : "SELL"
+            string liveMsg = "EMA9/20 V3.1 LIVE | " + sideText + " " + syminfo.ticker +
+                 " | TF " + timeframe.period +
+                 " | Entry plan: " + f_price(planned) +
+                 " | SL: " + f_price(sl) +
+                 " | TP1: " + f_price(pTP1) +
+                 " | TP2: " + f_price(pRunTP) +
+                 " | Qty: " + f_txt(q) +
+                 " | Risk budget: $" + str.tostring(riskCashNow, "#.##") +
+                 " | CONFIRMED BAR CLOSE"
+            alert(liveMsg, alert.freq_once_per_bar_close)
+        else if rLog and f_audit(time_close)
+            f_emit(array.from("SIZE_REJECT", str.tostring(time_close), str.tostring(d), f_txt(q), f_txt(dist), f_txt(riskCashNow)))
+
+// Both legs submitted on entry bar, exact quantities, separate OCA brackets.
+// Never re-create a fully executed leg; stop updates occur only at bar close.
+if inPos and not pClosing and barstate.isconfirmed
+    string idE = pDir == 1 ? "Long" : "Short"
+    if pRecovery
+        strategy.exit("RECOVERY", idE, qty = math.abs(strategy.position_size), stop = pSL, comment_loss = "RECOVERY_SL")
+    else
+        if pPartLeft > epsQ
+            strategy.exit("TP1", idE, qty = pPartLeft, limit = pTP1, stop = pSL, oca_name = "PART_BRACKET", comment_profit = "TP1", comment_loss = "SL")
+        else
+            strategy.cancel("TP1")
+        if pRunLeft > epsQ
+            strategy.exit("RUN", idE, qty = pRunLeft, stop = pSL, limit = pRunTP, oca_name = "RUN_BRACKET", comment_profit = "TP2", comment_loss = pTP1Hit ? "BE/Trail" : "SL")
+        else
+            strategy.cancel("RUN")
+
+// ─────────────────────────────── HIỂN THỊ TRÊN CHART CHÍNH ───────────────────────────────
+// force_overlay=true is intentional: it keeps every visual on the price pane even if
+// the previous TradingView instance was manually moved into a separate pane.
+pF = plot(showEMAs ? emaF : na, "EMA nhanh", color = color.aqua, linewidth = 2, force_overlay = true)
+pS = plot(showEMAs ? emaS : na, "EMA chậm", color = color.orange, linewidth = 2, force_overlay = true)
+plot(showTrendEMA ? emaT : na, "EMA xu hướng", color = color.new(color.gray, 35), linewidth = 1, force_overlay = true)
+
+bool sideway = (useADX and adx < adxMin) or (useChop and chop > chopMax)
+bgcolor(sideway ? color.new(color.gray, 94) : na, title = "Vùng sideway", force_overlay = true)
+
+plot(showZones ? resL : na, "Kháng cự gần nhất", color = color.new(color.red, 55), style = plot.style_circles, linewidth = 1, force_overlay = true)
+plot(showZones ? supS : na, "Hỗ trợ gần nhất", color = color.new(color.lime, 55), style = plot.style_circles, linewidth = 1, force_overlay = true)
+
+plot(showTradeLevels and inPos ? pEntry : na, "Entry", color = color.new(color.white, 0), style = plot.style_linebr, linewidth = 2, force_overlay = true)
+plot(showTradeLevels and inPos ? pSL : na, "SL", color = color.new(color.red, 0), style = plot.style_linebr, linewidth = 2, force_overlay = true)
+plot(showTradeLevels and inPos and (pPartLeft > epsQ or (tp1Pct == 0 and not pTP1Hit)) ? pTP1 : na, "TP1", color = color.new(color.lime, 0), style = plot.style_linebr, linewidth = 2, force_overlay = true)
+plot(showTradeLevels and inPos and pRunLeft > epsQ ? pRunTP : na, "TP phần còn lại", color = color.new(color.green, 15), style = plot.style_linebr, linewidth = 2, force_overlay = true)
+
+// Forming-bar preview is orange and explicitly marked LIVE; it can disappear before close.
+plotshape(showEarlyPreview and previewLongReady, "BUY sớm (chưa xác nhận)", shape.labelup, location.belowbar,
+     color.new(color.orange, 0), size = size.small, text = "BUY?\nLIVE", textcolor = color.black, force_overlay = true)
+plotshape(showEarlyPreview and previewShortReady, "SELL sớm (chưa xác nhận)", shape.labeldown, location.abovebar,
+     color.new(color.orange, 0), size = size.small, text = "SELL?\nLIVE", textcolor = color.black, force_overlay = true)
+
+// Confirmed strategy entries are green/red and remain attached to the signal candle.
+plotshape(showSignalMarks and didLong, "BUY xác nhận", shape.triangleup, location.belowbar,
+     color.new(color.lime, 0), size = size.small, text = "BUY", textcolor = color.white, force_overlay = true)
+plotshape(showSignalMarks and didShort, "SELL xác nhận", shape.triangledown, location.abovebar,
+     color.new(color.red, 0), size = size.small, text = "SELL", textcolor = color.white, force_overlay = true)
+plotshape(showRejectedMarks and baseL and not longSig and not inPos, "Buy bị lọc", shape.xcross,
+     location.belowbar, color.new(color.gray, 30), size = size.tiny, force_overlay = true)
+plotshape(showRejectedMarks and baseS and not shortSig and not inPos, "Sell bị lọc", shape.xcross,
+     location.abovebar, color.new(color.gray, 30), size = size.tiny, force_overlay = true)
+
+// One compact dashboard on the main price chart; the old 24-row panel is removed.
+var table dashTb = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 12),
+     border_width = 1, border_color = color.new(color.gray, 70), force_overlay = true)
+f_dash_row(int r, string k, string v, color c) =>
+    table.cell(dashTb, 0, r, k, text_color = color.silver, text_size = size.tiny,
+         text_halign = text.align_left, bgcolor = color.new(color.black, 12))
+    table.cell(dashTb, 1, r, v, text_color = c, text_size = size.tiny,
+         text_halign = text.align_right, bgcolor = color.new(color.black, 12))
+
+if barstate.islast
+    if showLivePanel
+        float wr = stN > 0 ? 100.0 * stW / stN : na
+        string feedState = barstate.isrealtime ? "REALTIME" : "HISTORY"
+        string signalState = previewLongReady ? "BUY • EARLY" : previewShortReady ? "SELL • EARLY" :
+             didLong ? "BUY • CONFIRMED" : didShort ? "SELL • CONFIRMED" :
+             inPos ? "POSITION ACTIVE" : longSig and specOK ? "BUY • READY" :
+             shortSig and specOK ? "SELL • READY" : "WAIT"
+        color signalColor = (previewLongReady or didLong or longSig) ? color.lime :
+             (previewShortReady or didShort or shortSig) ? color.red : color.silver
+        string emaState = emaF > emaS ? "BULLISH" : emaF < emaS ? "BEARISH" : "FLAT"
+        color emaColor = emaF > emaS ? color.lime : emaF < emaS ? color.red : color.silver
+        string whipState = not useWhip ? "OFF" : (emaF >= emaS ? (whipL ? "PASS" : "BLOCK") : (whipS ? "PASS" : "BLOCK"))
+        string chopState = not useChop ? "OFF" : chopOK ? "PASS" : "BLOCK"
+        color filterColor = (whipState == "BLOCK" or chopState == "BLOCK") ? color.orange : color.lime
+        string filterState = "W " + whipState + " / C " + chopState
+        string sessionState = not useSess ? "OFF" : sessOK ? "IN" : "OUT"
+        color sessionColor = not useSess ? color.silver : sessOK ? color.lime : color.orange
+        string positionState = inPos ? (pDir == 1 ? "LONG" : "SHORT") + (pFilled ? " OPEN" : " PENDING") : "FLAT"
+        color positionColor = inPos ? (pDir == 1 ? color.lime : color.red) : color.silver
+        string riskState = "$" + str.tostring(riskCashNow, "#.##") + " / " + str.tostring(riskPct, "#.##") + "%"
+        string statsState = stN > 0 ? str.tostring(stW) + "/" + str.tostring(stN) + " • " + str.tostring(wr, "#.#") + "%" : "NO CLOSED TRADES"
+        string pnlState = "$" + f_txt(stNet) + " • " + f_txt(stSumR) + "R"
+        table.cell(dashTb, 0, 0, "EMA9/20 LIVE", text_color = color.white, text_size = size.tiny,
+             text_halign = text.align_left, bgcolor = color.new(color.blue, 45))
+        table.cell(dashTb, 1, 0, feedState, text_color = barstate.isrealtime ? color.lime : color.orange,
+             text_size = size.tiny, text_halign = text.align_right, bgcolor = color.new(color.blue, 45))
+        f_dash_row(1, "SIGNAL", signalState, signalColor)
+        f_dash_row(2, "EMA BIAS", emaState, emaColor)
+        f_dash_row(3, "FILTERS", filterState, filterColor)
+        f_dash_row(4, "SESSION", sessionState, sessionColor)
+        f_dash_row(5, "POSITION", positionState, positionColor)
+        f_dash_row(6, "RISK", riskState, color.white)
+        f_dash_row(7, "WINRATE", statsState, stN > 0 and wr >= 50 ? color.lime : color.orange)
+        f_dash_row(8, "NET / R", pnlState, stNet >= 0 ? color.lime : color.red)
+    else
+        table.clear(dashTb, 0, 0, 1, 8)
+
+// Last confirmed historical snapshot; pending/open state is explicit, not a closed position.
+if barstate.islastconfirmedhistory and auditLog
+    f_emit(array.from("RESEARCH_SUMMARY", str.tostring(rCandidateBars), str.tostring(rAcceptedBars), str.tostring(rRejectedBars), str.tostring(rNewGateRejected), rLastReject))
+    f_emit(array.from("SUMMARY", str.tostring(stN), str.tostring(strategy.closedtrades), f_txt(stNet), f_txt(strategy.netprofit), f_txt(strategy.position_size), str.tostring(inPos), str.tostring(stUnowned), str.tostring(stLegGap), str.tostring(stExitQtyMismatch), str.tostring(stOverLoss), str.tostring(stRejected), str.tostring(stRecovery), str.tostring(stOverBudget), str.tostring(stMismatch), str.tostring(stQtyMismatch)))
