@@ -1,0 +1,16 @@
+; GD0-MQL5-004 PAPER / Strategy Tester / M5 prepared from frozen v1.1 template.
+; InpTV* values copied from PO-provided accepted Pine META for OANDA:XAUUSD M5.
+; InpServerTZ=2 and InpServerGMT=99 remain UNSET until PO confirms broker timezone; EA will refuse to start.
+; Preset B values come from the frozen EA mapping of configs/02_CONFIG_PRESETS.json.
+InpPreset=2
+InpMode=0
+InpCalcBars=1500
+InpTVTickSize=0.001
+InpTVQtyStep=0.01
+InpTVPointValue=1.0
+InpTVFxRate=1.0
+InpServerTZ=2
+InpServerGMT=99
+InpRunId=
+InpLogCSV=true
+InpLogCandidates=true

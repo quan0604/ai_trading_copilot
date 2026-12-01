@@ -1,3 +1,17 @@
+## [GD0-MQL5-004] 2026-12-01 — MT5 Runtime Preparation
+
+### Thêm
+- configs/mt5/V31-A-20261127_GD0-MQL5-004_prepared.set, configs/mt5/V31-B-20261130_GD0-MQL5-004_prepared.set — bản sao SET A/B với bốn InpTV* theo META PO cung cấp; giữ PAPER, M5 warmup và sentinel timezone.
+- docs/reviews/GD0-MQL5-004_handover.md — khảo sát MT5/MetaEditor, candidate broker, compile và tester checklist; compile, demo login, tick history server và Strategy Tester vẫn UNVERIFIED.
+
+### SHA-256 đầu ra mới
+| File | Trước | Sau |
+|---|---|---|
+| configs/mt5/V31-A-20261127_GD0-MQL5-004_prepared.set | — | 7578e2bd5d91aa021f958cbbee8072148e73c91d0b5911e1f972fac3eb5d101ad |
+| configs/mt5/V31-B-20261130_GD0-MQL5-004_prepared.set | — | 30692071f2092d8f79e94d40e67f9ee911203662a48884cd6f19179c05c15ac8 |
+| docs/reviews/GD0-MQL5-004_handover.md | — | 2b9061b9f9c6fd09acf59fd6f8328954517840315e68963763378c54d3a03cd5 |
+
+EA, Feed Inspector, Pine, baseline và preset JSON không đổi. Hash sau của CHANGELOG.md được báo trong handover cuối.
 # CHANGELOG — AI Trading Copilot
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
