@@ -5,6 +5,10 @@ duoc danh dau UNVERIFIED va CONFIG_ID KHONG duoc lay tu tham so dong lenh de tha
 """
 from __future__ import annotations
 
+import csv
+import io
+import os
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,6 +34,7 @@ class PineData:
     summaries: list[dict[str, Any]] = field(default_factory=list)
     research_summary_count: int = 0
     other_kinds: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    diagnostic_records: list[dict[str, str]] = field(default_factory=list)
     refs: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))  # GAP, NO_FILL, ...
     invalid: list[Invalid] = field(default_factory=list)
     unverified: list[str] = field(default_factory=list)
@@ -48,17 +53,31 @@ def load_pine(path: str) -> PineData:
         return data
 
     records: list[tuple[str, list[str], str]] = []
-    for n, raw_line in enumerate(text.splitlines(), 1):
-        ref = f"{path}:{n}"
-        pos = raw_line.find("AUDIT2,")
-        if pos < 0:
-            warn = PLAIN_WARN_RE.search(raw_line)
-            if warn:
-                data.refs[warn.group(1)].append(ref)
-            continue
-        data.audit_lines += 1
-        body = raw_line[pos + len("AUDIT2,"):].strip().split(",")
-        records.append((ref, body, raw_line.strip()[:200]))
+    if _is_tradingview_csv(path, text):
+        try:
+            records.extend(_read_tradingview_csv(path, text, data))
+        except InvalidData as exc:
+            data.invalid.append(Invalid("PINE", path, str(exc)))
+            return data
+    else:
+        for n, raw_line in enumerate(text.splitlines(), 1):
+            ref = f"{path}:{n}"
+            pos = raw_line.find("AUDIT2,")
+            if pos < 0:
+                warn = PLAIN_WARN_RE.search(raw_line)
+                if warn:
+                    data.refs[warn.group(1)].append(ref)
+                continue
+            data.audit_lines += 1
+            try:
+                body = next(csv.reader([raw_line[pos + len("AUDIT2,"):].strip()], strict=True))
+            except (csv.Error, StopIteration) as exc:
+                data.invalid.append(Invalid("PINE", ref, f"AUDIT2 record CSV khong hop le: {exc}", raw_line[:200]))
+                continue
+            if not body:
+                data.invalid.append(Invalid("PINE", ref, "AUDIT2 record thieu kind", raw_line[:200]))
+                continue
+            records.append((ref, body, raw_line.strip()[:200]))
 
     metas = [(r, b, line) for r, b, line in records if b[0] == "META"]
     data.meta_count = len(metas)
@@ -74,8 +93,16 @@ def load_pine(path: str) -> PineData:
     if not metas:
         # Without META the version/schema is unknown. Do not parse records against
         # a guessed v3.1/v3.1.1 layout; retain only the fact that rows were seen.
-        for _, body, _ in records:
-            data.other_kinds[body[0]] += 1
+        known = set(pine_specs(official=True)) | set(pine_specs(official=False))
+        for ref, body, _ in records:
+            kind = body[0]
+            data.other_kinds[kind] += 1
+            if kind == "DIAG":
+                data.diagnostic_records.append({"ref": ref, "payload": ",".join(body[1:])[:200]})
+                data.unverified.append(
+                    f"{ref}: phat hien AUDIT2,DIAG nhung thieu META; contract DIAG chua duoc phe duyet")
+            elif kind not in known:
+                data.unverified.append(f"{ref}: AUDIT2 kind '{kind}' chua duoc ho tro; giu nhan, khong dung de doi chieu")
         return data
     specs = pine_specs(official=version == PINE_OFFICIAL)
 
@@ -103,6 +130,13 @@ def load_pine(path: str) -> PineData:
         try:
             if kind not in specs:
                 data.other_kinds[kind] += 1
+                if kind == "DIAG":
+                    data.diagnostic_records.append({"ref": ref, "payload": ",".join(body[1:])[:200]})
+                    data.unverified.append(
+                        f"{ref}: phat hien AUDIT2,DIAG; chua co contract duoc phe duyet, giu rieng va khong dung de doi chieu")
+                else:
+                    data.unverified.append(
+                        f"{ref}: AUDIT2 kind '{kind or '(rong)'}' chua duoc ho tro; ban ghi duoc giu nhan, khong dung de doi chieu")
                 continue
             v = check_record(body, specs[kind], ref)
             if kind == "ORDER":
@@ -138,6 +172,69 @@ def load_pine(path: str) -> PineData:
         except (InvalidData, ValueError) as exc:
             data.invalid.append(Invalid("PINE", ref, str(exc), line))
     return data
+
+
+def _header_key(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).strip().casefold().split())
+
+
+def _is_tradingview_csv(path: str, text: str) -> bool:
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if first.startswith("AUDIT2,"):
+        return False
+    # TradingView exports use a Date/Day and Message header. Treat a .csv with
+    # any other header as CSV too, so a bad schema is reported explicitly.
+    return os.path.splitext(path)[1].casefold() == ".csv" or first.startswith('"Date"')
+
+
+def _read_tradingview_csv(path: str, text: str, data: PineData) -> list[tuple[str, list[str], str]]:
+    try:
+        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+        header = next(reader, None)
+        if not header:
+            raise InvalidData("TradingView CSV schema: file rong hoac thieu header")
+        normalized = [_header_key(value) for value in header]
+        date_aliases = {"date", "day", "ngày"}
+        message_aliases = {"message", "tin nhắn"}
+        date_indices = [i for i, value in enumerate(normalized) if value in date_aliases]
+        message_indices = [i for i, value in enumerate(normalized) if value in message_aliases]
+        if len(date_indices) != 1 or len(message_indices) != 1:
+            raise InvalidData(
+                "TradingView CSV schema khong hop le: can dung 1 cot Date/Day/Ngày va 1 cot Message/Tin nhắn")
+        date_idx, message_idx = date_indices[0], message_indices[0]
+        out: list[tuple[str, list[str], str]] = []
+        row_number = 1
+        for row in reader:
+            row_number += 1
+            if not row or all(not field.strip() for field in row):
+                continue
+            if len(row) != len(header):
+                raise InvalidData(
+                    f"TradingView CSV schema sai tai ban ghi {row_number}: co {len(row)} cot, can {len(header)}")
+            # Date is deliberately required as part of the export schema but is
+            # never parsed or used for a signal key. AUDIT2 carries that key.
+            _ = row[date_idx]
+            message = row[message_idx]
+            for message_line in message.splitlines() or [message]:
+                pos = message_line.find("AUDIT2,")
+                if pos < 0:
+                    warn = PLAIN_WARN_RE.search(message_line)
+                    if warn:
+                        data.refs[warn.group(1)].append(f"{path}:{row_number}")
+                    continue
+                data.audit_lines += 1
+                raw_record = message_line[pos + len("AUDIT2,"):].strip()
+                try:
+                    body = next(csv.reader([raw_record], strict=True))
+                except (csv.Error, StopIteration) as exc:
+                    raise InvalidData(
+                        f"TradingView CSV AUDIT2 record sai tai ban ghi {row_number}: quoting khong hop le ({exc})") from exc
+                if not body:
+                    raise InvalidData(f"TradingView CSV AUDIT2 record sai tai ban ghi {row_number}: thieu kind")
+                out.append((f"{path}:{row_number}", body, message_line.strip()[:200]))
+        return out
+    except csv.Error as exc:
+        raise InvalidData(f"TradingView CSV malformed/quoting error: {exc}") from exc
 
 
 def attach_pine(p: PineData, config_id: str) -> list[Invalid]:
@@ -269,6 +366,9 @@ def pine_checks(p: PineData, config_id: str, start_ms: int, end_ms: int
     rows.append(CheckRow("PINE", "LEG khong thuoc vi the (pKey=NA)", "INFO", str(p.legs_not_own)))
     for kind, n in sorted(p.other_kinds.items()):
         rows.append(CheckRow("PINE", f"loai khac {kind}", "INFO", str(n)))
+    if p.diagnostic_records:
+        rows.append(CheckRow("PINE", "AUDIT2 DIAG records", "UNVERIFIED",
+                             f"{len(p.diagnostic_records)} record; contract chua duoc phe duyet, khong duoc parse/doi chieu"))
 
     if len(p.summaries) == 1:
         s = p.summaries[0]

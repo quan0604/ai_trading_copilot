@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-TOOL_VERSION = "0.3.0-GD0"
+TOOL_VERSION = "0.4.0-GD0-DATA-005"
 DEFAULT_FROM = "2026-11-01T17:00:00Z"  # 02/11/2026 00:00 Asia/Ho_Chi_Minh, bao gom
 DEFAULT_TO = "2026-11-27T17:00:00Z"    # 28/11/2026 00:00 Asia/Ho_Chi_Minh, loai tru
 JACCARD_TECH_THRESHOLD = 0.90          # nguong ky thuat Leader de xuat, KHONG phai Gate

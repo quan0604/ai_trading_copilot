@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 import statistics
 from collections import defaultdict
@@ -230,7 +231,7 @@ def _finalise(ea: EAData) -> None:
 
 
 def median_spread_price(ea: EAData | None, start_ms: int, end_ms: int) -> tuple[float | None, str]:
-    """Trung vi spread (don vi gia) trong cua so: BAR spread_pts x mt5_point. Tra ve (gia tri, trang thai)."""
+    """Return an EA BAR spread estimate, never an independently verified tolerance basis."""
     if ea is None:
         return None, "UNVERIFIED: khong co du lieu EA"
     unit = ea.summary.get("spread_unit") if ea.summary else None
@@ -245,7 +246,10 @@ def median_spread_price(ea: EAData | None, start_ms: int, end_ms: int) -> tuple[
     spreads = [b["spread_pts"] for b in ea.bars if in_window(b["bar_close_utc_ms"], start_ms, end_ms)]
     if not spreads:
         return None, "UNVERIFIED: khong co BAR trong cua so"
-    return statistics.median(spreads) * point, "OK"
+    median = statistics.median(spreads) * point
+    if not math.isfinite(median) or median <= 0:
+        return None, "UNVERIFIED: median spread bang 0/invalid; khong the tao dung sai gia"
+    return median, "UNVERIFIED: estimate tu EA BAR; can evidence doc lap duoc khai bao rieng"
 
 
 def ea_checks(ea: EAData, config_id: str, start_ms: int, end_ms: int

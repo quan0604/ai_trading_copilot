@@ -1,0 +1,8 @@
+﻿record_type,bar_open_server,bar_open_utc,bar_close_server,bar_close_utc,open,high,low,close,tick_volume,real_volume,spread_points,note
+BAR,2026.11.01 19:00:00,2026.11.01 17:00:00Z,2026.11.01 19:05:00,2026.11.01 17:05:00Z,100,102,99,101,10,0,20,"quoted note, says ""synthetic"""
+BAR,2026.11.01 19:05:00,2026.11.01 17:05:00Z,2026.11.01 19:10:00,2026.11.01 17:10:00Z,101,103,100,102,11,0,21,synthetic OHLC difference
+QUERY_ERROR,,,,,,,,,,,,"Error 4403, ""query failed"""
+BAR,2026.11.01 01:00:00,DST_AMBIGUOUS,2026.11.01 01:05:00,DST_AMBIGUOUS,,,,,0,0,0,ambiguous server time
+BAR,2026.11.01 19:00:00,2026.11.01 17:00:00Z,2026.11.01 19:05:00,2026.11.01 17:05:00Z,100,102,99,101,10,0,20,duplicate close; synthetic only
+RUN_STATUS,NA,NA,NA,NA,NA,NA,NA,NA,0,0,0,SYNTHETIC COMPLETE
+FUTURE_ROW,,,,,,,,,,,,synthetic unknown type

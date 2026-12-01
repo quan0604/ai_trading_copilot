@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sinh fixture SYNTHETIC cho tools/parity.py (GD0-DATA-003). Du lieu gia, khong phai du lieu that.
+"""Sinh fixture SYNTHETIC cho tools/parity.py va adapters (GD0-DATA-003/005). Du lieu gia.
 
 Chay lai (xac dinh, lap lai duoc):  python tests/fixtures/synthetic/make_fixtures.py
 Sinh:
@@ -8,6 +8,9 @@ Sinh:
   pine_audit_v31_legacy_SYNTHETIC.log   Pine v3.1 (META 17, POSITION 31): chi chan doan, ket qua UNVERIFIED
   ea_csv_SYNTHETIC/*.csv                EA 1.1: du 9 KIND, CRLF, ASCII
   evidence_SYNTHETIC.csv                1 dong bang chung gia (HYPOTHESIS)
+  pine_tv_csv_{vi,en}_SYNTHETIC.csv     TradingView Date/Message CSV compatibility, BOM and quoted multiline fields
+  feed_inspector_m5_SYNTHETIC.csv       Feed Inspector BAR contract, dot-date UTC Z, quoted notes and statuses
+  tick_inventory_SYNTHETIC.csv          tick inventory parser and streaming duplicate/gap cases
 Khop chuan: docs/contracts/pine_audit2_v311.md (PR #1) va docs/contracts/mt5_audit_v11.md (PR #2).
 Ky vong khi chay parity voi cua so [SYN_START, SYN_END) va CONFIG V31-A-20261127:
   TV 5, EA 5, MATCHED 3 (A, B, F), TV_ONLY 1 (C), EA_ONLY 1 (D), WRONG_DIRECTION 1 (E), I ngoai cua so.
@@ -15,6 +18,7 @@ Ky vong khi chay parity voi cua so [SYN_START, SYN_END) va CONFIG V31-A-20261127
 """
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import os
 
@@ -200,6 +204,53 @@ def main() -> None:
     with open(os.path.join(HERE, "evidence_SYNTHETIC.csv"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("signal_close_utc_ms,dir,cause,status,evidence\n")
         fh.write(f"{key_c},1,FILL,HYPOTHESIS,SYNTHETIC NO_FILL can kiem tra mo phong khop\n")
+
+    # GD0-DATA-005: TradingView CSV export compatibility. Date values intentionally
+    # do not encode AUDIT2 signal times; the Message payload is authoritative.
+    for suffix, header in (("vi", ["Ngày", "Tin nhắn"]), ("en", ["Date", "Message"])):
+        path = os.path.join(HERE, f"pine_tv_csv_{suffix}_SYNTHETIC.csv")
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.writer(fh, lineterminator="\r\n")
+            writer.writerow(header)
+            for index, line in enumerate(pine_lines(official=True), 1):
+                message = f'export note, with "quotes"\r\n{line}' if index == 1 else line
+                writer.writerow([f"2099-01-01 00:{index:02d}", message])
+
+    m5_path = os.path.join(HERE, "feed_inspector_m5_SYNTHETIC.csv")
+    m5_header = ["record_type", "bar_open_server", "bar_open_utc", "bar_close_server", "bar_close_utc",
+                 "open", "high", "low", "close", "tick_volume", "real_volume", "spread_points", "note"]
+    m5_rows = [
+        ["BAR", "2026.11.01 19:00:00", "2026.11.01 17:00:00Z", "2026.11.01 19:05:00", "2026.11.01 17:05:00Z",
+         "100", "102", "99", "101", "10", "0", "20", 'quoted note, says "synthetic"'],
+        ["BAR", "2026.11.01 19:05:00", "2026.11.01 17:05:00Z", "2026.11.01 19:10:00", "2026.11.01 17:10:00Z",
+         "101", "103", "100", "102", "11", "0", "21", "synthetic OHLC difference"],
+        ["QUERY_ERROR", "", "", "", "", "", "", "", "", "", "", "", 'Error 4403, "query failed"'],
+        ["BAR", "2026.11.01 01:00:00", "DST_AMBIGUOUS", "2026.11.01 01:05:00", "DST_AMBIGUOUS",
+         "", "", "", "", "0", "0", "0", "ambiguous server time"],
+        ["BAR", "2026.11.01 19:00:00", "2026.11.01 17:00:00Z", "2026.11.01 19:05:00", "2026.11.01 17:05:00Z",
+         "100", "102", "99", "101", "10", "0", "20", "duplicate close; synthetic only"],
+        ["RUN_STATUS", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "0", "0", "0", "SYNTHETIC COMPLETE"],
+        ["FUTURE_ROW", "", "", "", "", "", "", "", "", "", "", "", "synthetic unknown type"],
+    ]
+    with open(m5_path, "w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.writer(fh, lineterminator="\r\n")
+        writer.writerow(m5_header)
+        writer.writerows(m5_rows)
+
+    tick_path = os.path.join(HERE, "tick_inventory_SYNTHETIC.csv")
+    with open(tick_path, "w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.writer(fh, lineterminator="\r\n")
+        writer.writerow(["time", "bid", "ask"])
+        writer.writerows([
+            ["2026-11-01T17:00:00Z", "100", "100"],
+            ["2026-11-01T17:00:00Z", "100", "100"],
+            ["2026-11-01T17:00:01Z", "101", "100"],
+            ["2026-11-01T17:00:01.500000Z", "100", "100.25"],
+            ["2026-11-01T17:10:00Z", "100", "100.50"],
+            ["2026-11-01T17:09:00Z", "99", "99.25"],
+            ["not-a-timestamp", "100", "100.1"],
+            ["2026-11-01T17:10:01Z", "bad", "100.1"],
+        ])
 
 
 if __name__ == "__main__":
