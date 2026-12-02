@@ -21,17 +21,17 @@ Chưa xác nhận tài khoản demo đang hoạt động, symbol cụ thể, ser
 
 | Bản cài | Terminal / MetaEditor version resource | Data Folder ID | MQL5\\Experts | MQL5\\Scripts |
 |---|---:|---|---|---|
-| MetaQuotes MT5 | 5.0.0.6230 / 5.0.0.6230 | D0E8209F77C8CF37AD8BF550E51FF075 | Có | Có |
-| Exness MT5 | 5.0.0.6230 / 5.0.0.6230 | 53785E099C927DB68A545C249CDBCE06 | Có | Có |
-| Eightcap Global MT5 | 5.0.0.6320 / 5.0.0.6320 | 492CD01931BD0D07A159AEF5B29BF32C | Có | Có |
+| MetaQuotes MT5 | 5.0.0.6230 / 5.0.0.6230 | <MT5_DATA_FOLDER_ID> | Có | Có |
+| Exness MT5 | 5.0.0.6230 / 5.0.0.6230 | <MT5_DATA_FOLDER_ID> | Có | Có |
+| Eightcap Global MT5 | 5.0.0.6320 / 5.0.0.6320 | <MT5_DATA_FOLDER_ID> | Có | Có |
 
 Đường dẫn cài đặt lần lượt là C:\\Program Files\\MetaTrader 5, C:\\Program Files\\MetaTrader 5 EXNESS và C:\\Program Files\\Eightcap Global MT5 Terminal. Không tìm thấy bản cài OANDA-branded trong Start Apps hoặc các vị trí cài chuẩn đã rà; điều đó không loại trừ việc có thể kết nối một server OANDA từ terminal khác.
 
 Dạng đường dẫn data folder, không chứa tên người dùng:
 
-- MetaQuotes: %APPDATA%\\MetaQuotes\\Terminal\\D0E8209F77C8CF37AD8BF550E51FF075
-- Exness: %APPDATA%\\MetaQuotes\\Terminal\\53785E099C927DB68A545C249CDBCE06
-- Eightcap: %APPDATA%\\MetaQuotes\\Terminal\\492CD01931BD0D07A159AEF5B29BF32C
+- MetaQuotes: %APPDATA%\\MetaQuotes\\Terminal\\<MT5_DATA_FOLDER_ID>
+- Exness: %APPDATA%\\MetaQuotes\\Terminal\\<MT5_DATA_FOLDER_ID>
+- Eightcap: %APPDATA%\\MetaQuotes\\Terminal\\<MT5_DATA_FOLDER_ID>
 - Common Files: %APPDATA%\\MetaQuotes\\Terminal\\Common\\Files
 
 Các thư mục Experts và Scripts tồn tại ở cả ba data folder. Thư mục Tester\\Files trực tiếp dưới ba data folder chưa tồn tại tại thời điểm khảo sát. Tester agent có thể dùng sandbox riêng dạng Tester\\Agent-<host>-<port>\\MQL5\\Files sau khi được tạo. Tuy nhiên EA v1.1 và Feed Inspector mở file với FILE_COMMON; CSV của chúng được ghi vào Common\\Files, không phải Tester\\Files. Common\\Files đang tồn tại và chưa có file EMA920_v11_*.csv hoặc GD0_FEED_*.csv.

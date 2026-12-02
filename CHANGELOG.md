@@ -1,3 +1,10 @@
+## [GD0-R8-F1] 2026-12-02 — Gỡ định danh thư mục cài đặt MT5
+
+- `docs/reviews/GD0-MQL5-004_handover.md`: thay 6 lần xuất hiện của 3 định danh thư mục cài đặt bằng placeholder. Giữ hướng dẫn File > Open Data Folder.
+- Lý do gỡ: bảo vệ định danh thư mục cài đặt trên máy PO trong repository PUBLIC theo AGENTS.md mục 5 và GD0-DEC-001.
+- SHA-256 tài liệu trước `2b9061b9f9c6fd09acf59fd6f8328954517840315e68963763378c54d3a03cd5`, sau `fa7a72eb523c8891d122fb5f7b1913eb3dd98963b9b3f15c57f57b5cbd931615`. Ref gốc `41c40a9787f0d5e35508fefeddba912e09813587`.
+- QA nội dung bản thay thế tại `941d1541d4336d8ae401d28c8c7f4dcc9fc8a9a4`. SHA-256 CHANGELOG trước cập nhật `b5973c7a83bcea274a3239dc0bf86935f7ac3a596bc4184cfc0832b73ce98f4f`.
+
 ## [GD0-MQL5-004] 2026-12-01 — MT5 Runtime Preparation
 
 ### Thêm
