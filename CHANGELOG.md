@@ -2,6 +2,31 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [GD0-R7-PREFLIGHT-REVIEW] 2026-12-02 — Chuẩn bị tích hợp sau preflight
+
+- Chuẩn bị tích hợp local R12 vào ứng viên R13. SHA-256 công cụ `801d1c5dffc4fc41a5f2e163eecd652a96ceffa735933cf5b289e15429441d16`, test `9b33032747370b2f684b2dbda39b2ee33c8e7c7ff300230341f470aa7699c3be`.
+- 117/117 unit test SYNTHETIC trên cây làm việc tích hợp. Chờ file thực R12 và compile/Tester C.
+- SHA-256 CHANGELOG trước cập nhật `a115f436572b9a3882e75dc790254833fa7339b8706cd78051d55d0e6a9f7d33`.
+
+## [GD0-R11/R13-QA-FIX] 2026-12-02 — Sửa theo phát hiện QA
+
+- SHA-256 CHANGELOG trước cập nhật `ddeb642b6d5cfa7a27d34a84718a0e72ae40db370e995262a81bdc1647875d04`.
+- `tools/parity_ea.py` SHA-256 sau `058e1baf56d7c4ba0eca80623be5230fc0b8c3a315d6ebf40396cbf9ba37f83b`.
+- `tools/parity_schema.py` SHA-256 sau `3b552d803c4e5a5aa7287ce0fb9d77b26ec1ec841b356b4776b9d61549becd34`.
+- `tools/parity.py` SHA-256 sau `e16c7d4e4f72b1a38efd85b1a1a43e562c56ecbf0402108081dac891fd46f2e9`.
+- `tests/test_parity_regression.py` SHA-256 sau `59a8936fb269a279619b05b8f9b10a7252577fff270be7d692b919eddfef43a4`.
+- SHA trước sửa nằm trong báo cáo QA theo HEAD gốc và worktree đã kiểm.
+- 86 test SYNTHETIC và replay A/B log thật sau sửa. Compile và runtime C chờ PO.
+
+## [GD0-R13] 2026-12-02 — Nhận parity preset C và audit H4
+
+- `tools/parity.py`. SHA-256 trước `7504e5239406b32df905c9bb4d42ab7948f40b7f10551e526f3fc556066aa4b1`, SHA-256 sau `b8f7799f03395f224afad60e8cff03760b95ad978887a17d384dcb19c83955cd`.
+- `tools/parity_schema.py`. SHA-256 trước `d9b25be668a89f8eec01d3c53d0d14a4d201f45dc0de92ae7572d8013668090b`, SHA-256 sau `1550476ad6f7d0cbb4b3a30c60a659710df7462d8f72def6dfd9e27271992b91`.
+- `tools/parity_ea.py`. SHA-256 trước `c0eaa2d588b26245bacb2bdeceadc29ad8e63fc3e0ba37d03b0d8facf379814e`, SHA-256 sau `eeb4e132ceea076832ebe1545e509ce7e65e750e37ebf33efe39582a3036942b`.
+- `tests/test_parity_regression.py`. SHA-256 trước `a34793138805d9bf619801e5070a902c0b80995e072c037ca9025fa139247e9c`, SHA-256 sau `88599e499390e063ed425bf4626af295007234d85a3f52e3b11a7a875af095f0`.
+- Chạy 84 test với fixtures SYNTHETIC và replay hai bộ audit thật A/B. Báo cáo số liệu A/B nằm trong vùng reports bị Git loại trừ.
+- SHA-256 CHANGELOG trước cập nhật `da3ebbaf4f41df6e7ff4f34dddf2c7b4824a66f9a18eeecad8e787e7c9d0f4bf`.
+
 ## [GD0-DATA-005-R3] 2026-12-01 — Feed Inspector output safety
 
 ### Đổi

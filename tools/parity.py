@@ -35,7 +35,9 @@ from parity_schema import (  # noqa: F401  (tai xuat cho tests va CLI)
     Invalid, InvalidData, Pair, Rec, UsageError, ms_to_iso, parse_time_ms, in_window, ms_value,
 )
 from parity_pine import PineData, attach_pine, load_pine, pine_checks  # noqa: F401
-from parity_ea import EAData, discover_ea_files, ea_checks, load_ea, median_spread_price  # noqa: F401
+from parity_ea import (  # noqa: F401
+    EAData, check_h4_reference, discover_ea_files, ea_checks, load_ea, load_h4_reference, median_spread_price,
+)
 from parity_match import (  # noqa: F401
     Evidence, attach_cause, counts, fmt_ratio, jaccard, level_result, level_stats, load_evidence, load_tv_trades,
     match, ratio, unresolved,
@@ -106,9 +108,9 @@ def analyse(*, config_id: str, pine_path: str | None, ea_paths: list[str], ea_ru
             tv_offset: float | None = None, synthetic: bool = False,
             spread_evidence_path: str | None = None, spread_evidence_source: str | None = None,
             spread_evidence_independent: bool = False,
-            tick_inventory_path: str | None = None) -> Analysis:
+            tick_inventory_path: str | None = None, ea_h4_reference_path: str | None = None) -> Analysis:
     if not CONFIG_RE.match(config_id):
-        raise UsageError(f"CONFIG_ID '{config_id}' phai la V31-A-YYYYMMDD, V31-B-YYYYMMDD hoac CUSTOM")
+        raise UsageError(f"CONFIG_ID '{config_id}' phai la V31-A-YYYYMMDD, V31-B-YYYYMMDD, V31-C-YYYYMMDD hoac CUSTOM")
     start_ms, end_ms = parse_time_ms(start), parse_time_ms(end)
     if start_ms >= end_ms:
         raise UsageError("--from phai truoc --to")
@@ -131,6 +133,22 @@ def analyse(*, config_id: str, pine_path: str | None, ea_paths: list[str], ea_ru
         invalid += ea.invalid + ea_inv
         checks += ea_rows
         unverified += ea_unv
+        if config_id.startswith("V31-C-"):
+            if ea_h4_reference_path:
+                try:
+                    spans = load_h4_reference(ea_h4_reference_path)
+                except (OSError, InvalidData) as exc:
+                    raise UsageError(f"H4 reference khong hop le: {exc}") from exc
+                h4_count, h4_invalid, h4_pending = check_h4_reference(ea, spans, start_ms, end_ms)
+                invalid += h4_invalid
+                unverified += h4_pending
+                h4_status = "INVALID" if h4_invalid else ("UNVERIFIED" if h4_pending else "OK")
+                checks.append(CheckRow("EA", "H4 reference", h4_status,
+                                       f"{h4_count} dong doi chieu, {len(h4_invalid)} dong sai"))
+            else:
+                reason = "chua co --ea-h4-reference de xac nhan H4 da dong gan nhat"
+                checks.append(CheckRow("EA", "H4 reference", "UNVERIFIED", reason))
+                unverified.append(reason)
         contract_rows, contract_invalid, contract_unverified = cross_contract_checks(pine, ea, config_id)
         checks += contract_rows
         invalid += contract_invalid
@@ -618,7 +636,7 @@ def write_outputs(ana: Analysis, out_dir: str) -> tuple[str, str]:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="GD0 strategy parity analyzer (Pine AUDIT2 v3.1.1 vs MT5 EA v1.1).")
-    p.add_argument("--config-id", required=True, help="V31-A-20261127, V31-B-20261130 hoac CUSTOM")
+    p.add_argument("--config-id", required=True, help="V31-A-20261127, V31-B-20261130, V31-C-20261202 hoac CUSTOM")
     p.add_argument("--pine-log", required=True, help="file log Pine Logs co dong AUDIT2")
     p.add_argument("--ea-dir", help="thu muc chua file EMA920_v11_*.csv")
     p.add_argument("--ea-file", action="append", default=[], help="mot file CSV cua EA (lap lai duoc)")
@@ -633,6 +651,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--spread-evidence-source", help="declared source for --spread-evidence-csv; never inferred from filename")
     p.add_argument("--spread-evidence-independent", action="store_true",
                    help="PO/operator attests the samples are independent of the EA BAR spread estimate")
+    p.add_argument("--ea-h4-reference", help="CSV H4 MT5 theo UTC, cot bar_open_utc_ms,bar_close_utc_ms (preset C)")
     p.add_argument("--tick-inventory-json", help="tick inventory summary JSON with the exact parity audit window")
     p.add_argument("--out-dir", default="reports", help="thu muc ket qua (mac dinh: reports)")
     p.add_argument("--synthetic", action="store_true", help="danh dau bao cao la du lieu SYNTHETIC")
@@ -644,12 +663,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ana = analyse(
             config_id=args.config_id, pine_path=args.pine_log,
-            ea_paths=discover_ea_files(args.ea_dir, args.ea_file), ea_run=args.ea_run_id,
+            ea_paths=discover_ea_files(args.ea_dir, args.ea_file, config_id=args.config_id), ea_run=args.ea_run_id,
             start=args.start, end=args.end, evidence_path=args.evidence,
             tv_trades_path=args.tv_trades, tv_offset=args.tv_trades_utc_offset, synthetic=args.synthetic,
             spread_evidence_path=args.spread_evidence_csv, spread_evidence_source=args.spread_evidence_source,
             spread_evidence_independent=args.spread_evidence_independent,
-            tick_inventory_path=args.tick_inventory_json,
+            tick_inventory_path=args.tick_inventory_json, ea_h4_reference_path=args.ea_h4_reference,
         )
     except (UsageError, InvalidData, ValueError) as exc:
         print(f"parity.py: loi: {exc}", file=sys.stderr)

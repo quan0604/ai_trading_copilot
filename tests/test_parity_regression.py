@@ -10,6 +10,7 @@ import io
 import os
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import parity_helpers as H  # noqa: E402
@@ -38,6 +39,98 @@ class TestPineContract(ParityTestBase):
         ana = self.run_case(H.pine_complete(self._trade()), H.ea_kinds(sig=[H.ea_signal(K)]))
         self.assertEqual(pine_invalid(ana), [])
         self.assertEqual(ana.counts[P.MATCHED], 1)
+
+    def test_preset_c_cli_matches_only_when_id_agrees(self):
+        config_c = "V31-C-20261202"
+        ea_dir = _ea_dir(self.tmp)
+        out_dir = os.path.join(self.tmp, "out")
+        meta = H.ea_meta({"config_id": config_c, "preset": "C"})
+        H.write_ea(ea_dir, H.ea_kinds(), config=H.CONFIG)  # Neighboring run of A in the same directory.
+        cases = ((config_c, False, False), (H.CONFIG_B, False, True), (config_c, True, True))
+        h4_columns = ["htf_c", "htf_e", "htf_bar_open_utc_ms", "htf_status"]
+        h4 = 4 * 3600 * 1000
+        reference = Path(self.tmp) / "SYNTHETIC_h4.csv"
+        reference.write_text("bar_open_utc_ms,bar_close_utc_ms\n" +
+                             "".join(f"{start},{start+h4}\n"
+                                     for start in range(H.WIN_START - 2*h4, H.WIN_END, h4)),
+                             encoding="utf-8")
+        for pine_meta, lookahead, expected_invalid in cases:
+            with self.subTest(pine_meta=pine_meta, lookahead=lookahead):
+                kinds = H.ea_kinds(sig=[H.ea_signal(K)], meta=meta)
+                for bar in kinds["BAR"]:
+                    m5_open = int(bar[1]) - H.M5
+                    active_open = m5_open - m5_open % h4
+                    source_open = active_open if lookahead else active_open - h4
+                    bar.extend(["4000.00", "3990.00", str(source_open), "READY"])
+                headers = {kind: P.EA_HEADERS[kind] + h4_columns for kind in ("BAR", "CANDIDATE")}
+                H.write_ea(ea_dir, kinds, config=config_c, headers=headers)
+                pine = self.write_pine(H.pine_complete(self._trade(config=config_c), config=pine_meta))
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    result = P.main([
+                        "--config-id", config_c, "--pine-log", pine, "--ea-dir", ea_dir,
+                        "--from", str(H.WIN_START), "--to", str(H.WIN_END),
+                        "--out-dir", out_dir, "--synthetic", "--ea-h4-reference", str(reference),
+                    ])
+                self.assertEqual(result, 0)
+                self.assertTrue(os.path.isfile(os.path.join(out_dir, f"SYNTHETIC_parity_report_{config_c}.md")))
+                if expected_invalid:
+                    self.assertIn("INVALID_DATA", stdout.getvalue())
+                else:
+                    self.assertIn("TV=1 EA=1 MATCHED=1", stdout.getvalue())
+                    self.assertIn("INVALID=0", stdout.getvalue())
+                    report = Path(out_dir) / f"SYNTHETIC_parity_report_{config_c}.md"
+                    self.assertIn("H4 reference | OK | 2 dong doi chieu", report.read_text(encoding="utf-8"))
+
+    def test_h4_reference_rejects_active_and_stale_bars(self):
+        # SYNTHETIC broker grid with a session gap and two adjacent H4 bars.
+        h4 = 4 * 3600 * 1000
+        noon = H.ms(3, 12)
+        grid = [(noon - 3*h4, noon - 2*h4), (noon - h4, noon), (noon, noon + h4),
+                (noon + h4, noon + 2*h4)]
+        path = Path(self.tmp) / "SYNTHETIC_h4.csv"
+        path.write_text("bar_open_utc_ms,bar_close_utc_ms\n" +
+                        "".join(f"{start},{end}\n" for start, end in grid), encoding="utf-8")
+        spans = P.load_h4_reference(str(path))
+        ea = P.EAData("V31-C-20261202", H.RUN)
+        cases = [
+            ("gap-open-ok", noon - h4, noon - 3*h4),
+            ("15:55-ok", noon + h4 - H.M5, noon - h4),
+            ("15:55-active", noon + h4 - H.M5, noon),
+            ("15:55-stale", noon + h4 - H.M5, noon - 3*h4),
+            ("16:00-ok", noon + h4, noon),
+            ("16:00-stale", noon + h4, noon - h4),
+        ]
+        for ref, m5_open, htf_source in cases:
+            kind = "CANDIDATE" if ref == "16:00-stale" else "BAR"
+            key = "signal_close_utc_ms" if kind == "CANDIDATE" else "bar_close_utc_ms"
+            ea.rows[kind].append((ref, {key: m5_open + H.M5, "htf_status": "READY",
+                                        "htf_bar_open_utc_ms": htf_source}))
+        count, invalid, pending = P.check_h4_reference(ea, spans, H.WIN_START, H.WIN_END)
+        self.assertEqual(count, len(cases))
+        self.assertEqual([item.ref for item in invalid],
+                         ["15:55-active", "15:55-stale", "16:00-stale"])
+        self.assertEqual(pending, [])
+
+    def test_h4_missing_needs_incomplete_summary(self):
+        config_c = "V31-C-20261202"
+        ea_dir = _ea_dir(self.tmp)
+        columns = ["htf_c", "htf_e", "htf_bar_open_utc_ms", "htf_status"]
+        headers = {kind: P.EA_HEADERS[kind] + columns for kind in ("BAR", "CANDIDATE")}
+        meta = H.ea_meta({"config_id": config_c, "preset": "C"})
+        bars = [H.ea_bar(H.WIN_START - H.M5) + ["NA", "NA", "NA", "MISSING"]]
+        for valid in (False, True):
+            with self.subTest(valid=valid):
+                summary = H.ea_summary(n_bars=1, run_complete="0" if valid else "1",
+                                       incomplete="HTF_DATA_MISSING|" if valid else "NONE")
+                kinds = H.ea_kinds(meta=meta, bars=bars, summary=summary)
+                H.write_ea(ea_dir, kinds, config=config_c, headers=headers)
+                ea, _ = P.load_ea(P.discover_ea_files(ea_dir, None, config_c), config_c, None)
+                self.assertEqual(len(ea.invalid), 0 if valid else 1)
+                if valid:
+                    self.assertFalse(ea.summary["run_complete"])
+                else:
+                    self.assertIn("HTF_DATA_MISSING", ea.invalid[0].reason)
 
     def test_r02_wrong_config_id_in_meta_is_invalid(self):
         ana = self.run_case(H.pine_complete([H.pine_order_line(K)], config=H.CONFIG_B),

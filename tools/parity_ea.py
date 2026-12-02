@@ -9,12 +9,13 @@ import io
 import math
 import os
 import statistics
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
 from parity_schema import (
-    EA_FILE_RE, EA_HEADERS, EA_SPEC, M5_MS, META_REQUIRED, REQUIRED_KINDS, SRV_RE, CheckRow, Invalid,
+    EA_FILE_RE, EA_HEADERS, EA_HTF_SPEC, EA_SPEC, M5_MS, META_REQUIRED, REQUIRED_KINDS, SRV_RE, CheckRow, Invalid,
     InvalidData, Rec, UsageError, decode_bytes, ea_format_issues, in_window, parse_cell,
 )
 
@@ -35,12 +36,15 @@ class EAData:
     invalid: list[Invalid] = field(default_factory=list)
 
 
-def discover_ea_files(ea_dir: str | None, ea_files: list[str] | None) -> list[str]:
+def discover_ea_files(ea_dir: str | None, ea_files: list[str] | None, config_id: str | None = None) -> list[str]:
     files: list[str] = []
     if ea_dir:
         if not os.path.isdir(ea_dir):
             raise UsageError(f"khong tim thay --ea-dir: {ea_dir}")
-        files += [os.path.join(ea_dir, name) for name in sorted(os.listdir(ea_dir)) if EA_FILE_RE.match(name)]
+        for name in sorted(os.listdir(ea_dir)):
+            match = EA_FILE_RE.fullmatch(name)
+            if match and (config_id is None or match.group("cfg") == config_id):
+                files.append(os.path.join(ea_dir, name))
     files += list(ea_files or [])
     return files
 
@@ -100,6 +104,72 @@ def _cross_check(kind: str, v: dict[str, Any]) -> None:
             raise InvalidData("run_complete = 0 nhung incomplete_reason = NONE")
 
 
+def _validate_htf_row(kind: str, vals: dict[str, Any]) -> None:
+    quote = (vals["htf_c"], vals["htf_e"], vals["htf_bar_open_utc_ms"])
+    if vals["htf_status"] == "MISSING":
+        if any(value is not None for value in quote):
+            raise InvalidData("HTF MISSING phai ghi NA cho gia, EMA va moc H4")
+        return
+    if any(value is None for value in quote):
+        raise InvalidData("HTF READY thieu gia, EMA hoac moc H4")
+    m5_close_key = "bar_close_utc_ms" if kind == "BAR" else "signal_close_utc_ms"
+    if vals["htf_bar_open_utc_ms"] >= vals[m5_close_key] - M5_MS:
+        raise InvalidData("HTF source bar phai mo truoc nen M5 dang doi chieu")
+
+
+def load_h4_reference(path: str) -> list[tuple[int, int]]:
+    """Read a sorted UTC broker H4 grid. Session gaps and shortened bars are valid."""
+    spans: list[tuple[int, int]] = []
+    with open(path, encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source)
+        columns = ("bar_open_utc_ms", "bar_close_utc_ms")
+        if reader.fieldnames is None or not set(columns).issubset(reader.fieldnames):
+            raise InvalidData("H4 reference thieu cot UTC open/close")
+        for line, row in enumerate(reader, 2):
+            start, end = (parse_cell("ms", row.get(key) or "", f"H4 reference:{line}:{key}")
+                          for key in columns)
+            if not 0 < end - start <= 4 * 3600 * 1000 or (spans and start < spans[-1][1]):
+                raise InvalidData(f"H4 reference:{line}: nen sai do dai, trung, chong lan hoac sai thu tu")
+            spans.append((start, end))
+    if len(spans) < 2:
+        raise InvalidData("H4 reference can tu hai nen lien tiep trong chuoi broker")
+    return spans
+
+
+def check_h4_reference(ea: EAData, spans: list[tuple[int, int]], start_ms: int, end_ms: int
+                       ) -> tuple[int, list[Invalid], list[str]]:
+    opens = [start for start, _ in spans]
+    checked = 0
+    uncovered = 0
+    missing = 0
+    invalid: list[Invalid] = []
+    for kind, key in (("BAR", "bar_close_utc_ms"), ("CANDIDATE", "signal_close_utc_ms")):
+        for ref, bar in ea.rows[kind]:
+            if not in_window(bar[key], start_ms, end_ms):
+                continue
+            if bar["htf_status"] == "MISSING":
+                missing += 1
+                continue
+            m5_open = bar[key] - M5_MS
+            active = bisect_right(opens, m5_open) - 1
+            if active < 1 or m5_open >= spans[active][1]:
+                uncovered += 1
+                continue
+            expected_open, previous_close = spans[active - 1]
+            if bar["htf_bar_open_utc_ms"] != expected_open or previous_close > m5_open:
+                invalid.append(Invalid("EA", ref, f"{kind}: HTF source khong phai nen H4 vua dong, "
+                                       f"can H4 open UTC {expected_open}"))
+            checked += 1
+    unverified = []
+    if uncovered:
+        unverified.append(f"{uncovered} dong nam ngoai do phu H4 reference")
+    if missing:
+        unverified.append(f"{missing} dong HTF MISSING trong cua so")
+    if checked == 0:
+        unverified.append("khong co dong HTF READY doi chieu duoc")
+    return checked, invalid, unverified
+
+
 def _load_file(ea: EAData, path: str) -> None:
     kind = EA_FILE_RE.match(os.path.basename(path)).group("kind")
     if kind not in EA_HEADERS:
@@ -124,12 +194,14 @@ def _load_file(ea: EAData, path: str) -> None:
         ea.invalid.append(Invalid("EA", path, f"{kind}: file rong, thieu header"))
         return
     header = [h.strip() for h in rows[0]]
-    expected = ["config_id", "run_id"] + EA_HEADERS[kind]
+    is_c_htf = ea.config_id.startswith("V31-C-") and kind in ("BAR", "CANDIDATE")
+    spec = {**EA_SPEC[kind], **EA_HTF_SPEC} if is_c_htf else EA_SPEC[kind]
+    columns = EA_HEADERS[kind] + list(EA_HTF_SPEC) if is_c_htf else EA_HEADERS[kind]
+    expected = ["config_id", "run_id"] + columns
     if header != expected:
         ea.invalid.append(Invalid("EA", path,
                                   f"header {kind} khong dung hop dong 1.1 (co {len(header)} cot, can {len(expected)})"))
         return
-    spec = EA_SPEC[kind]
     for n, row in enumerate(rows[1:], 2):
         ref = f"{path}:{n}"
         if len(row) != len(expected):
@@ -143,8 +215,10 @@ def _load_file(ea: EAData, path: str) -> None:
             continue
         try:
             vals = {name: parse_cell(spec[name], cell, f"{kind}.{name}")
-                    for name, cell in zip(EA_HEADERS[kind], row[2:])}
+                    for name, cell in zip(columns, row[2:])}
             _cross_check(kind, vals)
+            if is_c_htf:
+                _validate_htf_row(kind, vals)
         except InvalidData as exc:
             ea.invalid.append(Invalid("EA", ref, str(exc)))
             continue
@@ -175,6 +249,10 @@ def _finalise(ea: EAData) -> None:
     summaries = ea.rows["SUMMARY"]
     if len(summaries) == 1:
         ea.summary = summaries[0][1]
+        if ea.config_id.startswith("V31-C-"):
+            missing_h4 = any(v.get("htf_status") == "MISSING" for _, v in ea.rows["BAR"])
+            if missing_h4 and "HTF_DATA_MISSING" not in ea.summary["incomplete_reason"].split("|"):
+                ea.invalid.append(Invalid("EA", summaries[0][0], "BAR co HTF MISSING nhung SUMMARY thieu HTF_DATA_MISSING"))
     elif len(summaries) > 1:
         for ref, _ in summaries:
             ea.invalid.append(Invalid("EA", ref, f"{len(summaries)} dong SUMMARY"))

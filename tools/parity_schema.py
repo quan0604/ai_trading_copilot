@@ -19,7 +19,7 @@ JACCARD_TECH_THRESHOLD = 0.90          # nguong ky thuat Leader de xuat, KHONG p
 M5_MS = 300_000
 MINUTE_MS = 60_000
 MIN_VALID_MS = 10**11                  # duoi gia tri nay gan nhu chac chan la giay
-CONFIG_RE = re.compile(r"^(V31-[AB]-\d{8}|CUSTOM)$")
+CONFIG_RE = re.compile(r"^(V31-[ABC]-\d{8}|CUSTOM)$")
 EA_FILE_RE = re.compile(r"^EMA920_v11_(?P<cfg>[A-Za-z0-9-]+)_(?P<run>\d{1,16})_(?P<kind>[A-Z_]+)\.csv$")
 NUM_RE = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
 SRV_RE = re.compile(r"\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}")
@@ -261,6 +261,7 @@ def parse_cell(kind: str, raw: str, name: str) -> Any:
             raise InvalidData(f"{name}: '{text[:24]}' khong thuoc {allowed} hoac NA")
         return text
     if base == "tokens":
+        text = text.removesuffix("|")  # EA terminates reason tokens with a pipe.
         parts = text.split("|")
         for part in parts:
             if part not in allowed:
@@ -400,7 +401,13 @@ META_REQUIRED = ["ea_version", "run_id_source", "config_id", "run_id", "symbol",
                  "start_server", "real_trading_compiled", "external_notify_compiled", "server_tz",
                  "mt5_point", "tv_tick_size", "tv_point_value", "tv_fx_rate", "tv_qty_step"]
 STOP_REASONS = "PROGRAM|REMOVED|RECOMPILE|CHART_CHANGE|CHART_CLOSE|PARAMETERS|ACCOUNT|TEMPLATE|INIT_FAILED|TERMINAL_CLOSE"
-INCOMPLETE_TOKENS = "NONE|LOG_OFF|WARMUP_NOT_MET|DATA_MISSING|PROCESS_GAP|WRITE_ERROR"
+INCOMPLETE_TOKENS = "NONE|LOG_OFF|WARMUP_NOT_MET|DATA_MISSING|PROCESS_GAP|WRITE_ERROR|HTF_DATA_MISSING"
+EA_HTF_SPEC = {
+    "htf_c": "pos_na",
+    "htf_e": "pos_na",
+    "htf_bar_open_utc_ms": "ms_na",
+    "htf_status": "enum:READY|MISSING",
+}
 SIZE_CHECKS = "OK|BELOW_MT5_MIN|ABOVE_MT5_MAX|NOT_MT5_STEP_MULTIPLE|MT5_SPEC_MISSING"
 EA_SPEC: dict[str, dict[str, str]] = {
     "META": {"key": "text", "value": "text"},
