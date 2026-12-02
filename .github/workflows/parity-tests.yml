@@ -1,0 +1,36 @@
+# CI cho cong cu doi chieu parity (GD0-DATA-002).
+# Chi chay: kiem tra SHA-256 baseline va unit test (stdlib Python).
+# Khong dung secret, khong upload artifact, khong gui du lieu giao dich ra ngoai.
+name: parity-tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feature/gd0-data-parity
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parity-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Kiem tra SHA-256 baseline (dong bang)
+        run: sha256sum -c baseline/SHA256SUMS.txt
+
+      - name: Unit test parity (chi stdlib, khong cai them thu vien)
+        run: python -m unittest discover -s tests -v

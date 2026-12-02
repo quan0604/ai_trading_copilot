@@ -7,3 +7,6 @@
 # luôn khớp với blob trong Git và với file sau khi clone.
 baseline/** -text
 configs/** -text
+
+# Fixture EA SYNTHETIC phai giu dung CRLF (hop dong EA 1.1), khong duoc chuan hoa xuong LF.
+tests/fixtures/synthetic/ea_csv_SYNTHETIC/*.csv -text
