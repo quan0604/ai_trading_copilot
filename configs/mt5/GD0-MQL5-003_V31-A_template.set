@@ -1,0 +1,16 @@
+; GD0-MQL5-003 PAPER / Strategy Tester / M5 template only.
+; PO MUST replace all four InpTV* zero sentinels from the TradingView Pine META row before running.
+; InpServerTZ=2 and InpServerGMT=99 are UNSET sentinels. PO must confirm the broker timezone and set these first.
+; Preset A values come from the frozen EA mapping of configs/02_CONFIG_PRESETS.json.
+InpPreset=1
+InpMode=0
+InpCalcBars=1500
+InpTVTickSize=0.0
+InpTVQtyStep=0.0
+InpTVPointValue=0.0
+InpTVFxRate=0.0
+InpServerTZ=2
+InpServerGMT=99
+InpRunId=
+InpLogCSV=true
+InpLogCandidates=true
