@@ -97,3 +97,21 @@ PR #1 (Pine) và PR #2 (EA) đều mở ở trạng thái Draft theo kiểm tra 
 
 
 Ứng viên GĐ0 đã kiểm hiện từ chối AUTO trong cấu hình và có đường đặt lệnh bị khóa khi compile. Đổi Mode trong SET chưa tạo được deal. PO đã chạy ba lượt đo spread và ba lượt backtest cố định 01–10/2026 trên ứng viên GĐ1 đã khóa. Walk-forward và lưới độ bền chưa chạy.
+
+## Chương trình sau EMA 9/20
+
+| Mã | Chủ trì | Phụ thuộc | Trạng thái / Điều kiện nghiệm thu |
+|---|---|---|---|
+| A-SPEC-001 | Tech Lead | R1-DEC-001, đề xuất công cụ đã có | Hoàn tất đặc tả và ma trận nghiệm thu. [Bàn giao A-V1-001](tasks/A-SPEC-001_RISK_JOURNAL_V1.md). |
+| A-V1-001 | Agent 02 | A-SPEC-001 | Candidate sửa 611cc0e đã được Tech Lead kiểm ngoại tuyến tại A-BUILD-001; không có finding cụ thể cần sửa thêm. |
+| A-BUILD-001 | Tech Lead; Decision Owner review | Candidate 611cc0e | OFFLINE VERIFICATION PASS: reconciliation sạch, Python 59/59, ba baseline hashes trùng. Candidate sẵn sàng cho PO compile/self-test. COMPILE/RUNTIME chưa chạy; checklist tại [báo cáo A-BUILD-001](reviews/A-BUILD-001_OFFLINE_VERIFICATION.md). |
+| A-GATE-001 | PO thao tác, Tech Lead nghiệm thu | A-BUILD-001; Decision Owner chấp nhận build, self-test và runtime | Chưa mở. Chờ PO compile hai file MQL5, chạy COPILOT SELFTEST trên Demo và gửi đủ smoke-test evidence. |
+| R1-PREREG-001 | Tech Lead điều phối Quant review; Decision Owner duyệt cuối | Nguồn chương trình mục 3.1–3.6 và quyết định cách hiểu | `R1-PREREG-LOCK-001` (`R1-DO-003`): Đã đối chiếu 18 quyết định, hoàn thiện [đặc tả cuối](research/R1_PREREGISTRATION.md), [bảng quyết định](research/R1_PREREG_DECISIONS.md), và [báo cáo review độc lập](reviews/R1-PREREG-LOCK-001_INDEPENDENT_REVIEW.md); giữ bản draft/decision packet cũ làm audit trail. Không tự kích hoạt `R1-DATA-001` cho tới khi checkpoint review hoàn tất. |
+| R1-DATA-001 | Agent 01, PO xuất trên MT5 khi cần | R1-PREREG-001 | Chờ commit. Kiểm độ phủ tick 2025 trước, M1 là nguồn thay thế. Kiểm mẫu spread theo giờ nếu dùng M1. |
+| R1-DEV-ENGINE-001 | Agent 03 | R1-DATA-001 | Chờ dữ liệu hợp lệ. Backtester Python có kiểm thử độc lập về thời gian, fill, chi phí và vị thế. |
+| R1-H1-DEV / R1-H2-DEV | Tech Lead | R1-DEV-ENGINE-001 | Chờ engine. Hai verdict DEV độc lập, lưu riêng trong hồ sơ cổng. |
+| R1-H1-EA / R1-H2-EA | Agent 02 | Giả thuyết tương ứng đạt DEV | Chờ kết quả. EA và đối chiếu Python–EA trên ba tháng DEV. |
+| R1-H1-HOLDOUT / R1-H2-HOLDOUT | PO chạy Tester, Tech Lead nghiệm thu | DEV + parity của từng giả thuyết đạt | Khóa. Mỗi baseline chỉ chạy một lần, báo cáo riêng. |
+| R1-H1-FORWARD / R1-H2-FORWARD | PO và Tech Lead | HOLDOUT tương ứng đạt | Khóa. Paper trên demo ít nhất 8 tuần, không gộp hai kết quả. |
+
+Luồng A độc lập với R1. Nếu cả H1 và H2 trượt, đóng nghiên cứu chiến lược tự động theo quyết định Cố vấn. EMA 9/20 giữ đóng.

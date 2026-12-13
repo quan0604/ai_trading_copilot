@@ -103,3 +103,64 @@ PO ghi nhận quy trình cổng đã hoạt động đúng mục đích: ngăn v
 ### Hồ sơ thực hiện
 
 [Báo cáo rút kinh nghiệm GĐ1](gates/GD1_POSTMORTEM.md) và [danh sách công việc đóng hồ sơ](TASKS.md). Quyết định về quyền hiển thị repo còn chờ PO. Các quy tắc không hạn chót, không họp, Leader tự chia task tiếp tục áp dụng.
+
+## R1-DEC-001 — Đóng EMA 9/20 và mở hai luồng theo ủy quyền của PO
+
+Văn bản Cố vấn do PO chuyển đã chốt việc đóng EMA 9/20 và cho thực hiện hai luồng độc lập. Luồng A là Copilot quản lý rủi ro và nhật ký giao dịch tay XAUUSD trên MT5. Luồng B chỉ kiểm định H1 và H2 của R1, dừng hẳn nghiên cứu chiến lược tự động nếu cả hai trượt. Luồng A vẫn tiếp tục nếu B dừng. PO nhận câu hỏi và báo cáo cổng, chuyển Cố vấn khi cần. Các quyết định dùng tiền hoặc tài khoản thật, phát sinh chi phí, quyền hiển thị repo và merge vào main thuộc PO.
+
+Tag `ema920-closed` dùng cùng commit hồ sơ với `gd1-closed`. Giữ K1 và kết quả Cổng 1. Cấm mở rộng EMA 9/20 bằng preset D, tách Long/Short hay biến thể khung lớn.
+
+### Cách hiểu vận hành đã chọn trước DEV
+
+- Trình tự R1 cho từng giả thuyết là khóa đặc tả bằng commit, kiểm dữ liệu DEV, kiểm định DEV, đối chiếu Python–EA, HOLDOUT một lần cho baseline đủ điều kiện, rồi FORWARD nếu đạt. Mỗi giả thuyết có hồ sơ và trạng thái riêng. Chỉ phân tích dữ liệu DEV sau khi có commit chứa đặc tả đầy đủ. HOLDOUT không làm đầu vào để đổi luật giả thuyết còn lại.
+- Dữ liệu FORWARD là paper trên demo. AUTO chạy trong Strategy Tester ở bước đối chiếu hoặc HOLDOUT theo phạm vi chương trình. Copilot A không phát tín hiệu và không gửi lệnh. Kill-switch khóa phần luồng do Copilot kiểm soát và cảnh báo PO. Việc nhập lệnh trực tiếp ngoài Copilot cần được mô tả và kiểm riêng khi chốt phạm vi khóa.
+- Khi báo cáo parity, ghi hai mẫu số theo vị thế và đối soát hai chiều. Cách đo dự kiến là ghép một–một theo mã giả thuyết, symbol, thời điểm tín hiệu UTC và hướng, cả recall và precision đạt 95%. Chốt chính xác khóa thời gian và ba tháng DEV cố định trong commit đặc tả. Dự kiến chọn 01–03/2025 nếu đủ dữ liệu, hoặc ghi ba tháng liên tiếp theo tiêu chí độ phủ độc lập với kết quả trước khi chạy.
+- Lưới độ bền dự kiến dùng láng giềng trực giao, mỗi lần đổi đúng một nấc trong một trục. HOLDOUT chạy baseline được khóa. Q1–Q4 theo quý lịch của cửa sổ DEV đã chuẩn hóa. Giữ nguyên toàn bộ ngưỡng Cố vấn giao.
+
+### Điểm cần bổ sung từ mục 3.2–3.5
+
+Đoạn văn nhận được có lý do kinh tế, lưới và cổng, nhưng thiếu bảng quy tắc giao dịch đủ để tái lập. Các cách hiểu H1/H2 dưới đây được ghi trước khi đọc DEV và chỉ là đề xuất. PO chuyển yêu cầu làm rõ cho Cố vấn theo luồng đã chỉ định.
+
+- H1: đề xuất dùng mốc 08:00 theo `Europe/London`, DST theo múi giờ đó, và chốt biên Á từ nến đã đóng trước mốc mở London. Cần nội dung gốc xác định khung nến, giờ đầu phiên Á, break theo tick hay nến đóng, cửa sổ có tính biên cuối, reset, số entry và xử lý nếu chạm hai cạnh. Nếu ô baseline chưa được ghi ở bản gốc, ứng viên đề xuất là TP 2R, SL giữa range và cửa sổ 3 giờ.
+- H2: đề xuất PDH/PDL lấy từ ngày giao dịch broker đã đóng gần nhất, sweep dựa trên high/low và xác nhận quay lại bằng close của nến hoàn tất. Cần khung nến, ATR input và bar tham chiếu, quy tắc hai hướng, giờ giao dịch, SL, số entry và cách phối hợp khi lưới có cả mức phiên Á. Nếu ô baseline chưa được ghi, ứng viên đề xuất là TP 2R, độ xuyên 0,1×ATR và PDH/PDL.
+- Cả hai: cần quy tắc fill/thoát khi cùng nến chạm SL và TP, qua phiên và hết kỳ. HOLDOUT yêu cầu 6/11 tháng dương nhưng chỉ ghi “2026”. Đề xuất 01/01 00:00 đến trước 01/12/2026 00:00 giờ VN. Cần xác nhận ngày cắt, cách gán tháng theo tín hiệu, cách bỏ tháng tốt nhất và liệu 18 ô tính cả baseline. Dự kiến bỏ tháng có PnL ròng USD cao nhất và tính lại expectancy từ tập vị thế còn lại, giữ cùng đường vốn.
+- Chốt nguồn spread theo giờ và quy tắc intrabar nếu cần M1. Đề xuất tính trung vị Ask − Bid trên các tick quote trong từng giờ UTC của mẫu 2026 có sẵn, nhân 1,25. Audit chỉ có spread quanh deal thì không đủ đại diện cho toàn bộ 24 giờ. Ô giờ thiếu mẫu cần được xác định trước khi chạy. Với nến M1 không rõ thứ tự, đề xuất chọn SL trước nếu cả SL và TP khả dĩ trong cùng nến. Khoản 0,02R áp dụng mỗi lần thực khớp stop/market theo văn bản; cần khóa cách quy đổi vào giá và hạch toán.
+- Bản gửi có mục “Phạm vi tối thiểu (v1)” của A nhưng thiếu danh sách ngay dưới tiêu đề. Tạm dùng [Đề xuất 1](proposals/MANUAL_TRADING_RISK_JOURNAL.md) làm căn cứ soạn đặc tả A, gồm tính lot, kill-switch, khóa theo lịch tin do PO cấp và nhật ký. Mốc chốt phạm vi là checklist nghiệm thu demo, không phụ thuộc B.
+
+[Bản trích đặc tả R1 và các điểm còn mở](research/R1_PREREGISTRATION_DRAFT.md). Bản này chưa phải preregistration; chưa cấp quyền đọc DEV hoặc mở HOLDOUT.
+
+## R1-DO-001 — Checkpoint A-BUILD-001 và R1-PREREG-001
+
+Ngày 11/12/2026, thực hiện đúng hai work package A-BUILD-001 và R1-PREREG-001. Giữ hai luồng A/B độc lập. Không mở DEV, HOLDOUT, Gate A hoặc task downstream.
+
+### A-BUILD-001 — Bằng chứng candidate
+
+- Candidate được khóa cho gói PO compile/self-test: 611cc0e078fcfbd2d6f91ae3af130eddfeed233d, branch claude/a-v1-001-risk-journal. Báo cáo đối chiếu và checklist: [A-BUILD-001 Offline Verification](reviews/A-BUILD-001_OFFLINE_VERIFICATION.md). Candidate chứa report A-V1-001-R1 và các sửa source được review; worktree không có source diff tracked sau SHA này.
+- Chạy lại tại đúng candidate: python -B tools/copilot_ref.py check trả reconcile fixture: missing=0 extra=0 duplicate=0 mismatch=0 và copilot_ref check: OK (0 lech); python -B -m unittest discover -s tests -p "test_*.py" đạt 59/59.
+- Ba hash baseline/Preset trong báo cáo A-V1-001-R1 đã được tính lại trên candidate và trùng: Pine C8401236B913D483E2679917B2C3154F10A85F600CC77DEED1D4DCE11922F6F4; EA 55612334122E982E21F741CD071C7CCBBB5F9994B79FF90EB064031BD43BBA07; config 146FACE21A1D5C827F07035846C5E2A7FF1FE9CBAE7C838FD7A76C73CD640F5E.
+- Phạm vi khóa của A chỉ chặn xác nhận trong panel Copilot. Không chặn lệnh MT5 nhập ngoài panel và không tự đóng lệnh. Lịch là file local do PO nhập, không có nguồn tin tự động/red-news feed. Telegram là cảnh báo tùy chọn, mặc định tắt; outbox giả lập có bằng chứng offline, gửi Telegram thật chưa kiểm.
+- Trạng thái tách riêng: OFFLINE VERIFICATION = PASS; COMPILE VERIFICATION = NOT RUN, chờ PO; RUNTIME VERIFICATION = NOT RUN, chờ PO Demo; GATE A VERDICT = NOT OPEN. Không suy ra compile/runtime PASS từ Python tests. Chưa có finding cụ thể cần Agent 02.
+
+### R1-PREREG-001 — Quyết định phương pháp và trạng thái nguồn
+
+- Áp dụng các quyết định tại chỉ thị R1-DO-001: baseline cố định, không xếp hạng grid; năm láng giềng trực giao mỗi giả thuyết đều phải E > 0; tháng best chọn theo tổng monthly net R, bỏ toàn bộ cohort rồi tính E lại trên vị thế còn lại; parity một-một với Recall và Precision tối thiểu 95%; M1 không rõ thứ tự phải được ghi nhận và mô phỏng bảo thủ; giữ nguyên cửa sổ/ngưỡng cổng và không mở rộng H1/H2 bằng filter mới.
+- Ghi nhận dữ liệu năm 2026 đã từng xuất hiện trong nghiên cứu EMA 9/20. Không tuyên bố HOLDOUT R1 chưa từng được quan sát ở cấp chương trình.
+- Các timestamp theo Asia/Ho_Chi_Minh, cohort tháng/quý, dung sai parity, xử lý R=NA và mọi luật H1/H2 được điền từ proposal vẫn chờ Decision Owner duyệt.
+- Không tìm thấy R1_SOURCE_PROGRAM_2026-12-03.md trong checkout điều phối, worktree Copilot, Git history, thư mục tài liệu dự án hoặc kho attachments cục bộ đã rà. SHA kỳ vọng 1f2a2abf4f4c730e8ef245e66f72d3d08997588d5d9547cb5650b5bf61757906 chưa xác minh. Do đó trạng thái là PREREG_REVIEW_REQUIRED, không LOCKED; không commit bản khóa và không chạy DEV/HOLDOUT.
+- Các đề xuất cũ tại R1-DEC-001 về cắt HOLDOUT trước 01/12 và chọn tháng theo net USD không thay chỉ thị hiện hành. Tag ema920-closed giữ nguyên, vẫn trỏ tới commit hồ sơ 132e9b612ef57c60e03663781046a91663c265ba.
+
+## R1-PREREG-001-R1 — Xác minh nguồn thẩm quyền, gói quyết định và A-SCOPE-F01
+
+Ngày 13/12/2026, hoàn tất đối chiếu nguồn thẩm quyền cho Luồng B và xác minh phạm vi Luồng A ở mức tài liệu/đặc tả (`PREREG_READY_FOR_DO_DECISION`, chưa khóa `PREREG_LOCKED`, chưa mở DEV/HOLDOUT/FORWARD).
+
+- **Xác minh nguồn thẩm quyền:** Đã lưu nguyên văn [R1_SOURCE_PROGRAM_2026-12-03.md](research/authority/R1_SOURCE_PROGRAM_2026-12-03.md) với SHA-256 khớp `1f2a2abf4f4c730e8ef245e66f72d3d08997588d5d9547cb5650b5bf61757906`. Khôi phục đầy đủ H1/H2 baseline, lưới 18 ô và 5 láng giềng trực giao cho mỗi giả thuyết trong [R1_PREREGISTRATION_DRAFT.md](research/R1_PREREGISTRATION_DRAFT.md) (đáng chú ý: H1 Asian Range M5 từ `00:00 UTC` đến trước LO, lọc `0.5–2.0× ATR(D1,14)`, buffer vào lệnh `0.05×range`, thoát `20:00 UTC`, lọc tin đỏ `[LO, LO+3h]`; H2 PDH/PDL theo `17:00 America/New_York`, nến M15 `07:00–17:00 UTC`, SL buffer cố định `0.1×ATR(M15,14)` trên cả 18 ô, thoát `20:00 UTC`, giới hạn `1/mức/ngày`, `2/ngày`, lọc `±30 phút` tin đỏ).
+- **Gói quyết định vận hành:** 18 điểm chưa quy định chi tiết (`R1-AMB-001`..`R1-AMB-018`) kèm phương án khuyến nghị, phương án thay thế, tác động định lượng và bộ synthetic test case được lập tại [R1_PREREG_DECISION_PACKET.md](research/R1_PREREG_DECISION_PACKET.md), chờ Tech Lead & Decision Owner chốt trước khi commit khóa đặc tả.
+- **Xác minh `A-SCOPE-F01`:** Đối chiếu §2 tài liệu nguồn với [A-SPEC-001](tasks/A-SPEC-001_RISK_JOURNAL_V1.md) và candidate `611cc0e` ghi nhận 3 khác biệt phạm vi (daily loss kill-switch: realized-only/panel-lock vs thực+thả nổi `-2% equity`/EA đóng lệnh ở dòng 37 dù dòng 45 ghi không đặt lệnh; news filter: CSV local nhập tay vs nguồn miễn phí/cảnh báo khi PO mở lệnh; Telegram: chỉ cảnh báo khóa vs báo cáo cuối ngày/tuần). Cả 3 khác biệt đều bắt nguồn từ việc bản gửi 03/12 thiếu bảng v1 khi lập `R1-DEC-001`, dẫn tới dùng `MANUAL_TRADING_RISK_JOURNAL.md` lập `A-SPEC-001`. Không sửa source `611cc0e`; trình `A-SCOPE-DEC-001` để DO/PO quyết định giữ v1 hay mở phạm vi bổ sung.
+
+## R1-DO-003 — Chốt 18 quyết định R1, A-SCOPE-DEC-001 và khóa đặc tả (R1-PREREG-LOCK-001)
+
+Ngày 13/12/2026, Tech Lead & Decision Owner ban hành chỉ thị `R1-DO-003`, chốt chính thức 18 quy tắc vận hành (`R1-AMB-001`..`R1-AMB-018`) và quyết định phạm vi Luồng A (`A-SCOPE-DEC-001`):
+
+- **Đặc tả cuối và bảng quyết định:** Lưu tại [R1_PREREGISTRATION.md](research/R1_PREREGISTRATION.md) và [R1_PREREG_DECISIONS.md](research/R1_PREREG_DECISIONS.md); giữ nguyên [R1_PREREGISTRATION_DRAFT.md](research/R1_PREREGISTRATION_DRAFT.md) và [R1_PREREG_DECISION_PACKET.md](research/R1_PREREG_DECISION_PACKET.md) làm audit trail.
+- **Các điểm chỉnh sửa trọng yếu theo `R1-DO-003`:** Dùng ngày lịch & cohort **UTC** (DEV `[2025-01-01Z, 2026-01-01Z)`, HOLDOUT `[2026-01-01Z, 2026-11-28Z)`); giờ VN chỉ hiển thị bổ sung. H2 dùng 40 nến M15 `07:00–16:45 UTC`, `ATR(M15,14)[i]`, đúng công thức reclaim nguồn (không thêm full-range filter), tối đa 1 vị thế mở/lần, `ENTRY_INVALIDATED_BY_GAP` khi entry quote vượt SL trước khi vào. M1 fallback dùng event-state machine kiểm cả khả năng `entry → SL` ẩn trong OHLC; `< 30` mẫu spread/giờ → `SPREAD_DATA_INSUFFICIENT`; `0.02R` slippage chỉ áp M1 fallback; không force-close hồi tố tại `end_utc`; chỉ dùng `Initial_Risk_USD` thực tế làm mẫu số `1R`; parity mặc định `01–03/2025 UTC` kèm kiểm `>= 95%` cặp ghép đạt `<= 1 tick` & `<= 0.05R`.
+- **`A-SCOPE-DEC-001`:** Giữ candidate `611cc0e`; cho phép PO compile/self-test/smoke test Demo theo `A-SPEC-001`; không sửa source Copilot, không mở rộng hành động giao dịch tự động, không coi panel lock là account-wide kill-switch, chưa tuyên bố Gate A PASS. Ghi backlog riêng: floating PnL & equity-based daily risk, consecutive-loss guard, news integration, scheduled Telegram performance reporting (giữ yêu cầu PO phê duyệt nếu thu hẹp Cổng A gốc).
