@@ -172,3 +172,11 @@ Ngày 13/12/2026, áp dụng 3 erratum bắt buộc từ Tech Lead trước khi 
 - **F01 (`R1-T10`):** Sửa bất đẳng thức đảo dấu ở test gap entry: Long hợp lệ khi `Entry_Ask > SL` (và `Bid` chưa chạm/xuyên `SL`, kiểm `stops_level`); Short hợp lệ khi `Entry_Bid < SL` (và `Ask` chưa chạm/xuyên `SL`, kiểm `stops_level`). Bổ sung đủ 5 ca Long/Short (phía hợp lệ, bằng SL, xuyên SL, executable exit quote xuyên SL do spread, và vị thế đã mở trước gap); ghi `ENTRY_INVALIDATED_BY_GAP` khi vô hiệu entry, tách bạch với gap loss của vị thế đã mở.
 - **F02 (`R1-T12B`):** Bổ sung đường đi hoàn chỉnh tương thích đầy đủ OHLC (`O=99, H=103, L=97, C=102`, spread=0, `BuyStop=101, SL=98, TP=102.5`): `99 → 101 (entry) → 98 (SL) → 97 → 103 → 102`.
 - **F03 (`R1-T38`):** Chuẩn hóa fixture đối chiếu spread: Real Bid/Ask (`spread=0.30`) vs Modeled Bid/Ask (`spread=0.30`) cùng entry/exit quotes, volume, commission, contract spec phải cho PnL trước modeled slippage bằng nhau; không trừ spread lần hai; kiểm modeled slippage riêng.
+
+## R1-DO-004 (Phase 1–7) — Kết quả kiểm định dữ liệu R1-DATA-001
+
+Ngày 13/12/2026, hoàn tất kiểm kê và kiểm định dữ liệu hiện có cho R1 DEV:
+
+- **Verdict:** **`DATA_PARTIAL`** (chưa mở `R1-DEV-ENGINE-001`).
+- **Đã xác minh:** Broker `OANDA Global Markets Limited` / `OANDA_Global-Demo-1`, symbol `XAUUSD.sml` (`digits=3`, `point=0.001`, `contract_size=100`, `vol_min/step=0.001`, `stops_level=35`, `GD0_TZ_NY_CLOSE`), và dữ liệu `spreaddiag` 11/2026 (`24` ngày, `H00..H20` đủ `216–240` bar/giờ, `H22=0` rollover).
+- **Còn thiếu (cần PO xuất trên MT5):** (1) Real ticks (hoặc M1) `XAUUSD.sml` từ `2024-07-01` đến `2026-01-01` UTC (gồm warm-up `>= 100 D1`, `>= 200 M15` + toàn bộ DEV 2025); (2) Lịch kinh tế USD 2025 (`BLOCKED_DATA_AUTHORITY`); (3) Spread theo giờ `01–10/2026` nếu 2025 buộc phải dùng M1 fallback. Hồ sơ lưu tại [R1_DATA_MANIFEST.md](research/R1_DATA_MANIFEST.md), [R1-DATA-001_DATA_QUALITY_REPORT.md](reviews/R1-DATA-001_DATA_QUALITY_REPORT.md), [R1_COST_MODEL_MANIFEST.md](research/R1_COST_MODEL_MANIFEST.md), [R1_CALENDAR_MANIFEST.md](research/R1_CALENDAR_MANIFEST.md), [R1_SYMBOL_SPECIFICATION.md](research/R1_SYMBOL_SPECIFICATION.md).
