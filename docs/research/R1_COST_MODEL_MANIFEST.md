@@ -1,8 +1,9 @@
 # R1_COST_MODEL_MANIFEST — Hồ sơ chi phí thực thi R1
 
-- **Task:** `R1-DATA-001` (`R1-DO-004`)
-- **Ngày lập:** 2026-12-13 (Asia/Ho_Chi_Minh)
+- **Task:** `R1-DATA-002` (`R1-DO-006`, kế thừa `R1-DATA-001`)
+- **Ngày cập nhật:** 2026-12-14 (Asia/Ho_Chi_Minh)
 - **Quyết định áp dụng:** `R1-AMB-005`, `R1-AMB-006`, `R1-AMB-007`, `R1-AMB-014`
+- **Cập nhật probe 2026-12-14 (`OANDA_Global-Demo-1`):** Xác nhận thông số live `swap_long = -6.51`, `swap_short = 2.98` trên `XAUUSD.sml` (lệnh intraday đóng `<= 20:00 UTC` vẫn giữ `swap = 0`). Commission năm 2025 chưa thể mặc định bằng `0` chỉ từ dữ liệu 2026; giữ trạng thái chờ xác nhận cùng bộ dữ liệu 2025. Chưa có đủ raw ticks `01–10/2026` để thay thế bảng spread sơ bộ `11/2026` nếu phải fallback M1.
 
 ---
 

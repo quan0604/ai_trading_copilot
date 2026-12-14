@@ -180,3 +180,12 @@ Ngày 13/12/2026, hoàn tất kiểm kê và kiểm định dữ liệu hiện c
 - **Verdict:** **`DATA_PARTIAL`** (chưa mở `R1-DEV-ENGINE-001`).
 - **Đã xác minh:** Broker `OANDA Global Markets Limited` / `OANDA_Global-Demo-1`, symbol `XAUUSD.sml` (`digits=3`, `point=0.001`, `contract_size=100`, `vol_min/step=0.001`, `stops_level=35`, `GD0_TZ_NY_CLOSE`), và dữ liệu `spreaddiag` 11/2026 (`24` ngày, `H00..H20` đủ `216–240` bar/giờ, `H22=0` rollover).
 - **Còn thiếu (cần PO xuất trên MT5):** (1) Real ticks (hoặc M1) `XAUUSD.sml` từ `2024-07-01` đến `2026-01-01` UTC (gồm warm-up `>= 100 D1`, `>= 200 M15` + toàn bộ DEV 2025); (2) Lịch kinh tế USD 2025 (`BLOCKED_DATA_AUTHORITY`); (3) Spread theo giờ `01–10/2026` nếu 2025 buộc phải dùng M1 fallback. Hồ sơ lưu tại [R1_DATA_MANIFEST.md](research/R1_DATA_MANIFEST.md), [R1-DATA-001_DATA_QUALITY_REPORT.md](reviews/R1-DATA-001_DATA_QUALITY_REPORT.md), [R1_COST_MODEL_MANIFEST.md](research/R1_COST_MODEL_MANIFEST.md), [R1_CALENDAR_MANIFEST.md](research/R1_CALENDAR_MANIFEST.md), [R1_SYMBOL_SPECIFICATION.md](research/R1_SYMBOL_SPECIFICATION.md).
+
+## R1-DO-006 — Di chuyển nhánh nghiên cứu GitHub & Triển khai R1-DATA-002
+
+Ngày 14/12/2026, Tech Lead & Decision Owner ban hành chỉ thị `R1-DO-006`:
+
+- **Nhánh nghiên cứu chính thức:** `research/r1-xauusd-quant-to-bot` tạo từ đúng checkpoint `d0c3cc656faedea86fc273b7fbf2fbabe3e74936` (kế thừa `b860898` và `08ca64d`), đã audit an toàn repo PUBLIC và push lên `origin`. Không merge/rebase `main`, giữ nguyên `dirty main` của PO và tag `ema920-closed`.
+- **Quản trị Git mới:** Cho phép commit và push các thay đổi đã kiểm tra thuộc nhiệm vụ được cấp phép lên `research/r1-xauusd-quant-to-bot` (commit message chứa Task ID); không push `main`, không force-push.
+- **Trạng thái chương trình:** `R1-DATA-002` đang triển khai; Data readiness hiện tại giữ **`DATA_PARTIAL`** cho tới khi kiểm định đủ dữ liệu. Lộ trình 12 giai đoạn lập tại [R1_ROADMAP.md](research/R1_ROADMAP.md).
+- **Luồng A (độc lập):** Giữ nguyên candidate `611cc0e078fcfbd2d6f91ae3af130eddfeed233d` chờ PO compile và runtime verification (`A-GATE-001`).

@@ -1,8 +1,9 @@
 # R1_SYMBOL_SPECIFICATION — Đặc tả Symbol XAUUSD.sml
 
-- **Task:** `R1-DATA-001` (`R1-DO-004`)
-- **Ngày lập:** 2026-12-13 (Asia/Ho_Chi_Minh)
+- **Task:** `R1-DATA-002` (`R1-DO-006`, kế thừa `R1-DATA-001`)
+- **Ngày cập nhật:** 2026-12-14 (Asia/Ho_Chi_Minh)
 - **Nguồn xác minh trực tiếp:**
+  - Probe read-only trực tiếp `OANDA_Global-Demo-1` ngày 2026-12-14 (MT5 Build `6380`, `trade_mode=0` DEMO, `maxbars=100000`, `swap_long=-6.51`, `swap_short=2.98`)
   - `Common\Files\GD0_FEED_XAUUSD_sml_2026120108592301_SPEC.csv`
   - `Common\Files\GD0_RETRY_SPEC_2026120201.csv`
   - `docs/gates/GD1_POSTMORTEM.md` §2

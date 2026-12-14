@@ -1,9 +1,9 @@
 # R1_DATA_MANIFEST — Hồ sơ dữ liệu nghiên cứu R1
 
 - **Dataset ID:** `R1-DEV-XAUUSD-SML-2025` (kèm warm-up `2024-H2`)
-- **Task:** `R1-DATA-001` (`R1-DO-004`)
-- **Ngày lập:** 2026-12-13 (Asia/Ho_Chi_Minh)
-- **Data Readiness Verdict:** **`DATA_PARTIAL`** *(Chưa đủ dữ liệu DEV 2025 & lịch tin để mở `R1-DEV-ENGINE-001`)*
+- **Task:** `R1-DATA-002` (`R1-DO-006`, kế thừa `R1-DATA-001`)
+- **Ngày cập nhật:** 2026-12-14 (Asia/Ho_Chi_Minh)
+- **Data Readiness Verdict:** **`DATA_PARTIAL`** *(Đã xác minh kết nối MT5 Demo read-only và hoàn thiện pipeline/tests; thiếu dữ liệu 2024-H2/2025 do terminal `maxbars=100000` & chưa đồng bộ lịch sử/tick trên máy PO)*
 
 ---
 

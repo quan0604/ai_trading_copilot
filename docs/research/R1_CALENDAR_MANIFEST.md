@@ -1,8 +1,8 @@
 # R1_CALENDAR_MANIFEST — Hồ sơ thẩm quyền lịch kinh tế R1
 
-- **Task:** `R1-DATA-001` (`R1-DO-004`)
-- **Ngày lập:** 2026-12-13 (Asia/Ho_Chi_Minh)
-- **Trạng thái hiện tại:** **`BLOCKED_DATA_AUTHORITY`** *(Chưa có dữ liệu lịch tin USD 2025 đã xác minh)*
+- **Task:** `R1-DATA-002` (`R1-DO-006`, kế thừa `R1-DATA-001`)
+- **Ngày cập nhật:** 2026-12-14 (Asia/Ho_Chi_Minh)
+- **Trạng thái hiện tại:** **`BLOCKED_DATA_AUTHORITY`** *(Đã chuẩn bị script `tools/mql5/R1_ExportEconomicCalendar.mq5`; chờ PO compile & chạy trong MT5 Demo để xuất `Common\Files\R1_CALENDAR_USD_2025.csv` và xác minh point-in-time authority)*
 - **Quyết định áp dụng:** `R1-AMB-012`, `R1-AMB-015`
 
 ---

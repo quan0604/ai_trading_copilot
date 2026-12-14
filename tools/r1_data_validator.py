@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Streaming data & calendar validator for R1-DATA-002.
+
+Validates manifest SHA-256 integrity, tick/M1 quote validity, monotonic UTC
+ordering, duplicate timestamp sequence preservation, warm-up bar counts
+(>= 100 D1 17:00 NY, >= 200 M15), DEV 2025 coverage (month/day/hour, H1/H2/20:00Z),
+and USD High-Impact Economic Calendar authority.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import gzip
+import json
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator
+from zoneinfo import ZoneInfo
+
+from r1_mt5_data_export import load_manifest, parse_utc_iso, sha256_file
+
+UTC = dt.timezone.utc
+NY_TZ = ZoneInfo("America/New_York")
+DEV_START = dt.datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
+DEV_END = dt.datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+
+
+@dataclass
+class ValidationReport:
+    mode: str
+    manifest_ok: bool = True
+    manifest_errors: list[str] = field(default_factory=list)
+    total_rows: int = 0
+    invalid_quotes: int = 0
+    negative_spreads: int = 0
+    non_monotonic_ts: int = 0
+    duplicate_ts_rows: int = 0
+    warmup_d1_count: int = 0
+    warmup_m15_count: int = 0
+    warmup_ok: bool = False
+    dev_months_covered: int = 0
+    dev_trading_days: int = 0
+    dev_hours_covered: dict[int, int] = field(default_factory=dict)
+    h1_window_days: int = 0
+    h2_window_days: int = 0
+    exit_20z_days: int = 0
+    calendar_status: str = "BLOCKED_DATA_AUTHORITY"
+    calendar_days_covered: int = 0
+    calendar_high_impact_usd: int = 0
+    verdict: str = "DATA_PARTIAL"
+
+
+def _iter_csv_rows(path: Path) -> Iterator[dict[str, str]]:
+    opener = gzip.open if path.name.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            yield row
+
+
+def ny_trading_day_key(utc_ms: int) -> dt.date:
+    """Assign a UTC millisecond timestamp to its 17:00 America/New_York D1 bar date.
+
+    A D1 bar closes at 17:00 America/New_York; ticks at or after 17:00 NY belong
+    to the next trading day's D1 bar.
+    """
+    ny_dt = dt.datetime.fromtimestamp(utc_ms / 1000.0, tz=UTC).astimezone(NY_TZ)
+    if ny_dt.hour >= 17:
+        return (ny_dt + dt.timedelta(days=1)).date()
+    return ny_dt.date()
+
+
+def validate_dataset(
+    data_dir: Path,
+    mode: str,
+    *,
+    calendar_csv: Path | None = None,
+    calendar_point_in_time_verified: bool = False,
+) -> ValidationReport:
+    """Validate exported tick or M1 dataset and optional USD 2025 calendar."""
+    report = ValidationReport(mode=mode)
+    manifest_path = data_dir / mode / "manifest.json"
+    if not manifest_path.exists():
+        report.manifest_ok = False
+        report.manifest_errors.append(f"Missing manifest: {manifest_path}")
+        report.verdict = "DATA_PARTIAL"
+        return report
+
+    manifest = load_manifest(manifest_path)
+    partitions = manifest.get("partitions", {})
+
+    warmup_d1_days: set[dt.date] = set()
+    warmup_m15_buckets: set[int] = set()
+    dev_months: set[str] = set()
+    dev_days: set[dt.date] = set()
+    dev_hours: dict[int, set[dt.date]] = defaultdict(set)
+    h1_days: set[dt.date] = set()
+    h2_days: set[dt.date] = set()
+    exit_20z_days: set[dt.date] = set()
+
+    dev_start_ms = int(DEV_START.timestamp() * 1000)
+    dev_end_ms = int(DEV_END.timestamp() * 1000)
+
+    prev_utc_ms: int | None = None
+    prev_seq: int | None = None
+
+    for part_id in sorted(partitions.keys()):
+        rec = partitions[part_id]
+        status = rec.get("status")
+        if status == "FAILED":
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} status=FAILED: {rec.get('error')}")
+            continue
+        if status == "EMPTY_HOLIDAY":
+            continue
+        if status != "VERIFIED":
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} unexpected status={status}")
+            continue
+
+        rel = rec.get("relative_path")
+        if not rel:
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} missing relative_path")
+            continue
+        fpath = data_dir / rel
+        if not fpath.exists():
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} missing file {fpath}")
+            continue
+        actual_hash = sha256_file(fpath)
+        if actual_hash != rec.get("sha256"):
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} SHA-256 mismatch")
+            continue
+
+        p_start_ms = int(parse_utc_iso(rec["start_utc"]).timestamp() * 1000)
+        p_end_ms = int(parse_utc_iso(rec["end_utc"]).timestamp() * 1000)
+        prev_seq = None
+
+        for row in _iter_csv_rows(fpath):
+            report.total_rows += 1
+            utc_ms = int(row["utc_ts_ms"])
+            seq_idx = int(row["seq_idx"])
+
+            if utc_ms < p_start_ms or utc_ms >= p_end_ms:
+                report.manifest_ok = False
+                report.manifest_errors.append(
+                    f"Partition {part_id} row utc_ms={utc_ms} outside [{p_start_ms}, {p_end_ms})"
+                )
+
+            if prev_utc_ms is not None:
+                if utc_ms < prev_utc_ms:
+                    report.non_monotonic_ts += 1
+                elif utc_ms == prev_utc_ms:
+                    report.duplicate_ts_rows += 1
+                    if prev_seq is not None and seq_idx <= prev_seq:
+                        report.non_monotonic_ts += 1
+            prev_utc_ms = utc_ms
+            prev_seq = seq_idx
+
+            if mode == "ticks":
+                bid = float(row["bid"])
+                ask = float(row["ask"])
+                if bid <= 0.0 or ask <= 0.0:
+                    report.invalid_quotes += 1
+                elif ask < bid:
+                    report.negative_spreads += 1
+            else:
+                o = float(row["open"])
+                h = float(row["high"])
+                l = float(row["low"])
+                c = float(row["close"])
+                if min(o, h, l, c) <= 0.0 or h < max(o, c, l) or l > min(o, c, h):
+                    report.invalid_quotes += 1
+
+            if utc_ms < dev_start_ms:
+                warmup_d1_days.add(ny_trading_day_key(utc_ms))
+                warmup_m15_buckets.add(utc_ms // 900_000)
+            elif dev_start_ms <= utc_ms < dev_end_ms:
+                u_dt = dt.datetime.fromtimestamp(utc_ms / 1000.0, tz=UTC)
+                u_date = u_dt.date()
+                dev_months.add(u_dt.strftime("%Y-%m"))
+                dev_days.add(u_date)
+                dev_hours[u_dt.hour].add(u_date)
+                if 0 <= u_dt.hour < 8:
+                    h1_days.add(u_date)
+                if 7 <= u_dt.hour < 17:
+                    h2_days.add(u_date)
+                if u_dt.hour == 20:
+                    exit_20z_days.add(u_date)
+
+    # Require >= 101 D1 days (100 completed bars + 1 prior close) and >= 201 M15 bars.
+    report.warmup_d1_count = max(0, len(warmup_d1_days) - 1) if warmup_d1_days else 0
+    report.warmup_m15_count = max(0, len(warmup_m15_buckets) - 1) if warmup_m15_buckets else 0
+    report.warmup_ok = report.warmup_d1_count >= 100 and report.warmup_m15_count >= 200
+    report.dev_months_covered = len(dev_months)
+    report.dev_trading_days = len(dev_days)
+    report.dev_hours_covered = {h: len(days) for h, days in sorted(dev_hours.items())}
+    report.h1_window_days = len(h1_days)
+    report.h2_window_days = len(h2_days)
+    report.exit_20z_days = len(exit_20z_days)
+
+    if calendar_csv and calendar_csv.exists():
+        cal_days: set[dt.date] = set()
+        high_usd = 0
+        cal_text = None
+        for enc in ("utf-8-sig", "utf-16", "cp1252"):
+            try:
+                cal_text = calendar_csv.read_text(encoding=enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if cal_text is None:
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Unable to decode calendar CSV: {calendar_csv}")
+        else:
+            reader = csv.DictReader(cal_text.splitlines())
+            for row in reader:
+                utc_iso = row.get("utc_iso") or row.get("scheduled_utc")
+                if not utc_iso:
+                    continue
+                c_dt = parse_utc_iso(utc_iso)
+                if DEV_START <= c_dt < DEV_END:
+                    cal_days.add(c_dt.date())
+                    if (
+                        row.get("currency", "").upper() == "USD"
+                        and row.get("importance", "").upper() in ("HIGH", "CALENDAR_IMPORTANCE_HIGH", "3")
+                    ):
+                        high_usd += 1
+        report.calendar_days_covered = len(cal_days)
+        report.calendar_high_impact_usd = high_usd
+        if calendar_point_in_time_verified and report.calendar_days_covered >= 250:
+            report.calendar_status = "VERIFIED"
+        else:
+            report.calendar_status = "BLOCKED_DATA_AUTHORITY"
+
+    data_ready = (
+        report.manifest_ok
+        and report.total_rows > 0
+        and report.invalid_quotes == 0
+        and report.non_monotonic_ts == 0
+        and report.warmup_ok
+        and report.dev_months_covered == 12
+        and report.calendar_status == "VERIFIED"
+    )
+    if data_ready:
+        report.verdict = "DATA_READY_REAL_TICKS" if mode == "ticks" else "DATA_READY_M1_FALLBACK"
+    elif report.total_rows == 0 and not report.manifest_ok:
+        report.verdict = "DATA_BLOCKED"
+    else:
+        report.verdict = "DATA_PARTIAL"
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="R1-DATA-002 Dataset & Calendar Validator")
+    p.add_argument("--data-dir", required=True)
+    p.add_argument("--mode", choices=("ticks", "m1"), default="ticks")
+    p.add_argument("--calendar-csv", default=None)
+    p.add_argument("--calendar-pit-verified", action="store_true")
+    p.add_argument("--out-json", default=None)
+    args = p.parse_args(argv)
+
+    rep = validate_dataset(
+        Path(args.data_dir),
+        args.mode,
+        calendar_csv=Path(args.calendar_csv) if args.calendar_csv else None,
+        calendar_point_in_time_verified=args.calendar_pit_verified,
+    )
+    payload = json.dumps(rep.__dict__, indent=2, sort_keys=True)
+    if args.out_json:
+        Path(args.out_json).write_text(payload, encoding="utf-8")
+    else:
+        print(payload)
+    return 0 if rep.verdict.startswith("DATA_READY") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
