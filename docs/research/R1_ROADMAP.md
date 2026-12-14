@@ -2,7 +2,7 @@
 
 - **Nhánh nghiên cứu chính thức:** `research/r1-xauusd-quant-to-bot`
 - **Base checkpoint SHA:** `d0c3cc656faedea86fc273b7fbf2fbabe3e74936` (kế thừa `b860898` & `08ca64d`)
-- **Chỉ thị điều hành hiện hành:** `R1-DO-006` (ngày 2026-12-14)
+- **Chỉ thị tại mốc migration:** `R1-DO-006` (ngày 2026-12-14)
 - **Data Readiness hiện tại:** `DATA_PARTIAL`
 - **Luồng A (độc lập):** Giữ candidate `611cc0e078fcfbd2d6f91ae3af130eddfeed233d`, chờ PO compile và runtime verification (`A-GATE-001`).
 
@@ -10,7 +10,28 @@
 
 ---
 
-## Bảng tổng hợp 12 giai đoạn R1
+## Checkpoint 14/12/2026 · 5f86574
+
+Theo DO-007 do PO cung cấp sau DO-006, **R1-DATA-002-R1 → QA độc lập → TL nghiệm thu → mới xét full acquisition**. DATA_PARTIAL, không mở DEV. Bảng dưới lưu mốc DO-006. Khi đọc trạng thái GĐ3–8, áp dụng cập nhật này và đối chiếu đặc tả khóa.
+
+[Master Plan chờ review](R1_MASTER_IMPLEMENTATION_PLAN.md) · [Task và 40 test ID](R1_TASK_BREAKDOWN.md) · [Kiến trúc](R1_SYSTEM_ARCHITECTURE.md) · [Rủi ro](R1_RISK_REGISTER.md)
+
+| Roadmap | Pha chi tiết đề xuất | Điểm kiểm soát |
+|---|---|---|
+| 1–2 | P00 | Giữ lock và inventory, xác minh continuity |
+| 3 | P01–02 | Sửa F08–F16 trước acquisition |
+| 4 | P03 | QA dữ liệu và quyết định TL riêng |
+| 5 | P04–06 | Tách nền tảng, execution, strategy |
+| 6 | P07 | T01–T39 và T12B, bao gồm F01–F03 |
+| 7–8 | P08–09 | Baseline rồi robustness, DEV PASS cần đủ sáu điều kiện |
+| 9 | P10–11 | EA riêng cho nhánh đạt DEV, sau đó parity |
+| 10 | P12 | Preflight và một lượt HOLDOUT |
+| 11 | P13 | Demo tách riêng, đối soát sự cố |
+| 12 | P14 | Trình PO hoặc đóng nghiên cứu nếu cả hai trượt |
+
+Thiếu dữ liệu là blocker. A độc lập. Tài liệu planning không cấp quyền thực thi.
+
+## Bảng tổng hợp 12 giai đoạn R1 tại DO-006
 
 | # | Giai đoạn | Phụ thuộc (Dependency) | Tiêu chí nghiệm thu (Acceptance Criteria) | Bằng chứng cần thiết (Evidence) | Trạng thái |
 |---|---|---|---|---|---|

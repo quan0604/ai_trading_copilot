@@ -1,10 +1,28 @@
 # AI Trading Copilot
 
+## Chương trình R1 • XAUUSD trên MT5 Demo
+
+**14/12/2026 · Hồ sơ đề xuất chờ Tech Lead review.** EMA 9/20 đã đóng. Luồng A hỗ trợ quản lý rủi ro và nhật ký giao dịch tay, chờ PO xác minh runtime. Luồng B kiểm định độc lập H1 và H2 đã khóa. Dữ liệu DATA_PARTIAL, pipeline cần sửa F08–F16 rồi QA độc lập. DEV Engine, backtest DEV, HOLDOUT và production chưa được cấp phép.
+
+| Cần tìm | Tài liệu |
+|---|---|
+| Bắt đầu và bước tiếp theo | [Master Plan](docs/research/R1_MASTER_IMPLEMENTATION_PLAN.md) · [Roadmap](docs/research/R1_ROADMAP.md) |
+| Giao việc và nghiệm thu | [Task catalog](docs/research/R1_TASK_BREAKDOWN.md) · [Kiến trúc](docs/research/R1_SYSTEM_ARCHITECTURE.md) · [Rủi ro](docs/research/R1_RISK_REGISTER.md) |
+| Nguồn có thẩm quyền | [Chương trình](docs/research/authority/R1_SOURCE_PROGRAM_2026-12-03.md) · [Đặc tả](docs/research/R1_PREREGISTRATION.md) · [Quyết định](docs/DECISIONS.md) |
+| Dữ liệu | [Manifest](docs/research/R1_DATA_MANIFEST.md) · [Lịch](docs/research/R1_CALENDAR_MANIFEST.md) · [Phí](docs/research/R1_COST_MODEL_MANIFEST.md) · [Symbol](docs/research/R1_SYMBOL_SPECIFICATION.md) |
+| Hồ sơ lịch sử | [Cổng 1](docs/gates/GD1_GATE_1.md) · [Bài học GĐ1](docs/gates/GD1_POSTMORTEM.md) |
+
+---
+
+## Lưu trữ GĐ0/GĐ1
+
+Phần bên dưới mô tả mục tiêu và trạng thái tại thời điểm lập hồ sơ EMA.
+
 Dự án nghiên cứu kỹ thuật: biến chiến lược **EMA 9/20 Cross Pro v3.1** (Pine Script v6, TradingView) thành bot tín hiệu chạy native trên MetaTrader 5, cho cặp **XAUUSD khung M5**.
 
 > Nghiên cứu kỹ thuật — không phải lời khuyên đầu tư. Chưa đặt lệnh trên tài khoản thật.
 
-## Mục tiêu hiện tại: Giai đoạn 0 — Strategy Parity
+## Mục tiêu lịch sử: Giai đoạn 0 — Strategy Parity
 
 **EA trên MT5 phải tái tạo đúng tín hiệu của Pine trên TradingView cho cả preset A và B.**
 
