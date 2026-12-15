@@ -2,6 +2,19 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R11] 2026-12-15 — Approved Spread Sample Completeness
+
+Theo R1-DO-023, yêu cầu tập source sequence của bảng spread bằng toàn bộ tập mẫu nguồn đã đăng ký. Từ chối thiếu, thừa hoặc tái sử dụng sequence trước khi kiểm count và median. Chuyển strict xfail R10 thành test bắt buộc và bổ sung đối chứng toàn tập, tập con bất lợi, đảo thứ tự và sequence tái sử dụng. Báo cáo tại `docs/reviews/R1-DATA-002-R11_REMEDIATION_REPORT.md`.
+
+SHA-256 blob Git chuẩn hóa LF.
+
+| File | Trước | Sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | 476aed98441ee62f03ec9d26213bd17be87f3f643f7aa45508a6c5783c21875c | 0a91a23f60255a7dab8267637d58bf38b9a2e65eb0f8a299b07d7503a8ebaf0d |
+| `tests/test_r1_data_r10_independent_qa.py` | 5142e6a0aadaf2f04a6d99f9d266221a8675fc8396714679e1b4ad2e13a5dc62 | 49705b3ea964bbc273331506931b26a0685ce6ddece71e97f5e18e95c78afd4f |
+| `CHANGELOG.md` | f93d5ec9a814211df62f9157e84c8c9fd60acd3d6b8d469040a31a856202c249 | Xem commit |
+| `docs/reviews/R1-DATA-002-R11_REMEDIATION_REPORT.md` | Mới | Xem commit |
+
 ## [R1-DATA-002-R10-QA-REPORT] 2026-12-15 — Bàn giao báo cáo độc lập
 
 Bàn giao verdict REMEDIATION_REQUIRED cho Decision Owner. P01 chờ quyết định.
