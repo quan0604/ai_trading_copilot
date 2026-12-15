@@ -2,6 +2,19 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R2] 2026-12-15 — Critical Data Remediation (`R2-F01`..`R2-F08`)
+
+Base `3f7932a2ac9205ac490d0059dc834afb8b9ac519`. Sửa tận gốc Python MT5 UTC semantics (`R2-F01`), thay ngưỡng 245 ngày và positive control 15 rows/ngày bằng kiểm tra phiên/closed bars/execution windows/`prevClose`/Wilder ATR seeds (`R2-F02`), siết Calendar PIT chống hồi tố/no-event count trơ/Boolean-only (`R2-F03`), yêu cầu cost/spec thực + provenance + hash + effective period + M1 DO auth (`R2-F04`), kiểm tra metadata identity + session authority + partition bounds/mode/overlap/extra (`R2-F05`), khóa `XAUUSD.sml` + guard `ACCOUNT_COMPANY`/`ACCOUNT_CURRENCY` + DST ambiguity trong MQL5 (`R2-F06`), sửa CLI exit status `EMPTY_UNVERIFIED` và `--session-authority-json` (`R2-F07`), thêm `dataset_id`/`tz_mapping_hash`/`authority_refs` bất biến khi resume (`R2-F08`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `46 passed in 43.41s`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `tools/r1_mt5_data_export.py` | `719babe92a981479f25c5aac564b939a9dbedbce0323ea786597241cbfa91e06` | `aecb66dbb8a445e63bf0fca1f7b2fe908b7ac47ad4ba2080bcc7bb871484c6f7` |
+| `tools/r1_data_validator.py` | `582959aab5daf28994f4adc64511c6373e66c46b2f5093a33db569bd9eba161c` | `d13f77404b4e2fb0dedd2c3faab8dff678f95d817fdeada17fe2c1a08fbcadd3` |
+| `tools/mql5/R1_ExportEconomicCalendar.mq5` | `ca833552d4dd5b0587eb103c3be4dcd9520cede5e859efff2fbdf4b939a6945a` | `bb2f518a6548acd374c2646d557204c9e06f3a799b278c7c04d49a73e539e68b` |
+| `tests/test_r1_data_export.py` | `73cc0384d7d4b566d0a5f84930112c74795c0fd870020c106fad9b147577b65f` | `84cdfc87416c8a9b4b167ce98509eff1f7196de765d61d6cddfd3791b73e755c` |
+| `docs/reviews/R1-DATA-002-R2_REMEDIATION_REPORT.md` | Mới | Xem báo cáo |
+| `CHANGELOG.md` | `6c1694f969016685659f5845bb3118bd1bcc37e10ae03b71010ad9ef147a05b4` | Xem commit |
+
 ## [R1-DATA-002-R1] 2026-12-15 — Khắc phục F08–F16, PLAN-F01–04 và DO8-F01–04 trên pipeline dữ liệu R1
 
 Base `3b6e962f809cf2669a9d137dea5d9bfcd8ec6a26`. Sửa timestamp/DST (`F08`), phân biệt API error / empty unverified / holiday (`F09`), chặn NaN/Inf/quote không hợp lệ/spread âm (`F10`), kiểm tra partition continuity/warm-up thực/coverage phiên (`F11`), thay boolean PIT bằng Calendar Authority Manifest (`F12`), khóa spec `XAUUSD.sml`/`USD` và kiểm tra cost/M1 spread (`F13`, `PLAN-F03`), đối chiếu row count + readback (`F14`), bảo vệ metadata khi resume (`F15`), sửa `R1_ExportEconomicCalendar.mq5` (`F16`, `PLAN-F01`, `PLAN-F02`) và `.gitignore`/path safety (`PLAN-F04`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `36 passed in 15.32s`. Giữ nguyên baseline đóng băng và trạng thái `DATA_PARTIAL`.
