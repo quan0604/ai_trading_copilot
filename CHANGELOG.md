@@ -437,3 +437,8 @@ Kiểm tra tài liệu bằng Python trên nội dung UTF-8 gồm liên kết lo
 - Ghi nhận protocol v1.1 được chấp nhận có điều kiện theo R1-DO-035 và clarification/authorization R1-DO-036; hash protocol xác nhận `9fbf2ae84e10966fecc9b5c70b86d90847c65d7b6e24743c15c3334662b0b907`.
 - Thêm HistData ZIP/ASCII streaming adapter, exact Decimal parsing, raw timestamp/physical row provenance, archive integrity/path validation, manifest, free-flow URL download và resume conflict guard; thêm synthetic tests và implementation report.
 - Không tải raw archive, không sửa protocol/P01/R1 production tooling, không chạy backtest/DEV/HOLDOUT. Base hash: `eac72958e4ec5acbb5c2c5ddcd30811c5dace756`.
+
+## [EXP-010-R1] 2026-12-15 — HistData adapter hardening
+
+- Theo R1-DO-037: chuyển parser sang định dạng timestamp nguồn `YYYYMMDD HHMMSSNNN`, bounded-memory validation, tải atomic/no-overwrite, manifest provenance/hash/schema/month/counters và resume fail-closed.
+- Thêm mocked GET/POST/HTTP, ZIP, status, month-boundary, empty archive và manifest tests. Không có raw pilot ZIP để smoke test; không tải archive mới. Protocol/P01/R1 tooling không đổi.
