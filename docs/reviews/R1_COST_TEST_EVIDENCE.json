@@ -1,0 +1,28 @@
+{
+  "task_id": "R1-COST-001",
+  "authorization": "R1-DO-027",
+  "environment": "Codex Cloud / Linux (Python 3.12.16, pytest 9.2.0)",
+  "repository_head_at_test": "5c72c9d8beb8092f91c306b36810a62da85c8e0f",
+  "dependency_installation": "Not required (pytest 9.2.0 preinstalled).",
+  "commands": [
+    {
+      "command": "python3 -m py_compile tools/r1_data_validator.py tools/r1_mt5_data_export.py",
+      "result": "PASS",
+      "exit_code": 0
+    },
+    {
+      "command": "pytest -q tests/test_r1_data_export.py",
+      "result": "PASS",
+      "exit_code": 0,
+      "summary": "66 passed in 119.41s (0:01:59)"
+    },
+    {
+      "command": "validator_contract_check(R1_SYMBOL_SPEC_AUTHORITY.json, R1_HISTORICAL_COST_AUTHORITY.json)",
+      "result": "REJECTED_AS_EXPECTED",
+      "exit_code": 0,
+      "summary": "_verify_symbol_spec_authority returned ok=False (9 errors); _verify_cost_authority returned ok=False for ticks (7 errors) and m1 (11 errors). Validator contract not bypassed."
+    }
+  ],
+  "offline_tests_passed": 66,
+  "scope": "Offline validator/exporter regression tests and DRAFT/BLOCKED authority contract check. No DEV/HOLDOUT or MT5 runtime was run."
+}

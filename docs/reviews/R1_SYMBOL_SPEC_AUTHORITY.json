@@ -1,0 +1,95 @@
+{
+  "task_id": "R1-COST-001",
+  "authorization": "R1-DO-027",
+  "phase": "P02",
+  "priority": "P0",
+  "status": "DRAFT/BLOCKED",
+  "authority_status": "BLOCKED_DATA_AUTHORITY",
+  "period": "2025",
+  "effective_from_utc": "2025-01-01T00:00:00Z",
+  "effective_to_utc": "2026-01-01T00:00:00Z",
+  "broker_company": "OANDA Global Markets Limited",
+  "server": "OANDA_Global-Demo-1",
+  "symbol": "XAUUSD.sml",
+  "currency": "USD",
+  "source": null,
+  "evidence_path": null,
+  "sha256": null,
+  "digits": null,
+  "point": null,
+  "contract_size": null,
+  "volume_min": null,
+  "volume_step": null,
+  "stops_level": null,
+  "calc_mode": null,
+  "expected_validator_contract": {
+    "validator": "tools/r1_data_validator.py::_verify_symbol_spec_authority",
+    "source_constants": "tools/r1_mt5_data_export.py::EXPECTED_SYMBOL_SPEC",
+    "required_identity": {
+      "symbol": "XAUUSD.sml",
+      "currency": "USD",
+      "server": "OANDA_Global-Demo-1",
+      "period": "2025",
+      "effective_from_utc": "<= 2025-01-01T00:00:00Z",
+      "effective_to_utc": ">= 2026-01-01T00:00:00Z"
+    },
+    "expected_spec_values": {
+      "digits": 3,
+      "point": 0.001,
+      "contract_size": 100.0,
+      "volume_min": 0.001,
+      "volume_step": 0.001,
+      "stops_level": 35,
+      "calc_mode": 0
+    },
+    "evidence_binding": "Requires evidence_path JSON with matching sha256, identity fields, effective period, and all 7 EXPECTED_SYMBOL_SPEC fields."
+  },
+  "observed_2026_reference": {
+    "warning": "NON_AUTHORITATIVE_FOR_2025: Observed in 2026 only; forbidden to extrapolate to 2025.",
+    "source_file": "docs/reviews/R1_DATA_PROBE_SUMMARY.json",
+    "source_sha256": "3a5a11aee143810267b52ba816f9d8790b30eadd489b1dcf2ec41de7152e7d8f",
+    "observed_at_utc": "2026-12-15T08:59:54.369056+00:00",
+    "account_trade_mode": 0,
+    "server": "OANDA_Global-Demo-1",
+    "company": "OANDA Global Markets Limited",
+    "currency": "USD",
+    "symbol": "XAUUSD.sml",
+    "digits": 3,
+    "point": 0.001,
+    "trade_contract_size": 100.0,
+    "volume_min": 0.001,
+    "volume_step": 0.001,
+    "volume_max": 30.0,
+    "trade_stops_level": 35,
+    "trade_calc_mode": 0
+  },
+  "source_assessment": [
+    {
+      "name": "OANDA Global Markets MT5 & Gold pages",
+      "urls": [
+        "https://www.oanda.com/bvi-en/cfds/platforms/metatrader-5/",
+        "https://www.oanda.com/bvi-en/cfds/instruments/xau-usd/",
+        "https://www.oanda.com/bvi-en/skills-and-insights/education/platforms-and-tools/metatrader5/mastering-mt5-optimal-order-placement-strategies/"
+      ],
+      "assessment": "INSUFFICIENT_FOR_2025_MT5_SPEC",
+      "findings": "Educational article (2024-03-04) notes 1 lot = 100 units for Gold on MT5, but public pages do not publish historical 2025 MT5 contract specifications for symbol XAUUSD.sml on server OANDA_Global-Demo-1 (missing digits, point, volume_min, volume_step, stops_level, calc_mode and 2025 effective-period history)."
+    },
+    {
+      "name": "OANDA Global Markets Legal Hub",
+      "urls": [
+        "https://www.oanda.com/bvi-en/legal/"
+      ],
+      "assessment": "INSUFFICIENT_FOR_2025_MT5_SPEC",
+      "findings": "Lists Terms of Business and policies for OANDA Global Markets Ltd (BVI FSC SIBA/L/20/1130) without a public 2025 MT5 XAUUSD.sml contract specification archive."
+    }
+  ],
+  "blockers": [
+    "No public OANDA Global Markets archive verifies 2025 effective-period MT5 contract specifications (digits, point, contract_size, volume_min, volume_step, stops_level, calc_mode) for XAUUSD.sml on OANDA_Global-Demo-1.",
+    "Observed 2026 symbol_info values cannot be back-projected to [2025-01-01T00:00:00Z, 2026-01-01T00:00:00Z) without historical broker/terminal evidence."
+  ],
+  "po_action_required": true,
+  "po_artifacts": [
+    "Historical 2025 MT5 contract specification evidence for XAUUSD.sml on OANDA_Global-Demo-1 (e.g., archived 2025 MT5 Strategy Tester/terminal symbol specification log, broker notice/archive, or broker support confirmation covering [2025-01-01T00:00:00Z, 2026-01-01T00:00:00Z) with SHA-256).",
+    "Do not include account numbers, passwords, tokens, or personal paths."
+  ]
+}

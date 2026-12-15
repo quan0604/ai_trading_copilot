@@ -1,5 +1,17 @@
 # CHANGELOG — AI Trading Copilot
 
+## [R1-COST-001] 2026-12-15 — Historical Cost & Contract Authority
+
+Nghiên cứu nguồn chính thức OANDA Global Markets Limited cho `XAUUSD.sml` trên `OANDA_Global-Demo-1` theo `R1-DO-027`. Không có nguồn công khai/archive xác minh đầy đủ commission, fee, swap và MT5 contract specification có hiệu lực trong năm 2025; không suy diễn thông số 2026 cho 2025 và không tự cấp phép M1 fallback. Bàn giao `BLOCKED_DATA_AUTHORITY`, kiểm tra validator contract, chạy offline regression (`66 passed`), ghi `PO_ACTION_REQUIRED`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/reviews/R1-COST-001_AUTHORITY_REPORT.md` | Mới | `d66f8be327e0bb49e9908ac5c5d82aee0c7298d6b4fb1c7b7dda727f56aad9d0` |
+| `docs/reviews/R1_HISTORICAL_COST_AUTHORITY.json` | Mới | `2414c66b0158a907a3f45b40ba0008d870adc98c1d5c59c322176b687cfbea4d` |
+| `docs/reviews/R1_SYMBOL_SPEC_AUTHORITY.json` | Mới | `3c33994c26f7ae2318e4d53f20d51fa6c4086bfeeca39d3b9c2ecc34741c59a2` |
+| `docs/reviews/R1_COST_TEST_EVIDENCE.json` | Mới | `a6d1af0b7e8a3f24b48bdfd6145d23c6a361a164a91687e328119047af65626c` |
+| `CHANGELOG.md` | `0dc40bd4b4af16df2fa364b8e82027750498ca19aaf3b4427bdf3e6715f53027` | Xem commit |
+
 ## [R1-CAL-001] 2026-12-15 — Historical Economic Calendar Authority
 
 Đánh giá nguồn lịch USD miễn phí và PIT theo R1-DO-026. Không có nguồn được xác minh đủ điều kiện; không thu thập CSV và không gán `known_at_utc`. Bàn giao `BLOCKED_DATA_AUTHORITY`, inventory 365 ngày chưa đánh giá, static review exporter/validator, PO_ACTION_REQUIRED và bằng chứng kiểm tra offline.

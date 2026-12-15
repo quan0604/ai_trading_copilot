@@ -1,0 +1,107 @@
+{
+  "task_id": "R1-COST-001",
+  "authorization": "R1-DO-027",
+  "phase": "P02",
+  "priority": "P0",
+  "status": "DRAFT/BLOCKED",
+  "authority_status": "BLOCKED_DATA_AUTHORITY",
+  "period": "2025",
+  "effective_from_utc": "2025-01-01T00:00:00Z",
+  "effective_to_utc": "2026-01-01T00:00:00Z",
+  "broker_company": "OANDA Global Markets Limited",
+  "server": "OANDA_Global-Demo-1",
+  "symbol": "XAUUSD.sml",
+  "currency": "USD",
+  "source": null,
+  "evidence_path": null,
+  "sha256": null,
+  "commission_usd": null,
+  "fee_usd": null,
+  "swap_long": null,
+  "swap_short": null,
+  "verified": false,
+  "commission_verified": false,
+  "fee_verified": false,
+  "swap_verified": false,
+  "m1_fallback_authorized": false,
+  "m1_authorization_ref": null,
+  "do_decision_path": null,
+  "do_decision_sha256": null,
+  "spread_table_path": null,
+  "spread_table_sha256": null,
+  "hourly_spread_samples": {},
+  "validator_contract": {
+    "validator": "tools/r1_data_validator.py::_verify_cost_authority",
+    "required_for_2025": [
+      "source/provenance non-empty",
+      "evidence_path and sha256 matching JSON evidence file bound to XAUUSD.sml / USD / OANDA_Global-Demo-1 / period=2025 / [2025-01-01T00:00:00Z, 2026-01-01T00:00:00Z)",
+      "finite numeric commission_usd, fee_usd, swap_long, swap_short matching evidence",
+      "verified=True (or all of commission_verified, fee_verified, swap_verified=True)"
+    ],
+    "required_if_m1_mode": [
+      "m1_fallback_authorized=True and m1_authorization_ref",
+      "do_decision_path and do_decision_sha256 registered in REPO_APPROVED_M1_DECISION_SHA256S (currently empty)",
+      "spread_table_path and spread_table_sha256 with period='2026-01..2026-10', source_evidence_sha256 registered in REPO_APPROVED_SPREAD_SOURCE_SHA256S (currently empty), measurements covering months 1..10/2026 and >=30 samples for every UTC hour in {0..21, 23}"
+    ]
+  },
+  "observed_2026_reference": {
+    "warning": "NON_AUTHORITATIVE_FOR_2025: Observed in 2026 only; forbidden to default 2025 commission/fee/swap to 0 or extrapolate 2026 values to 2025.",
+    "commission_fee_2026_gd1": {
+      "source": "docs/research/R1_SYMBOL_SPECIFICATION.md",
+      "note": "Observed 0 USD commission and 0 USD fee across 3,536 GD1 deals in 2026."
+    },
+    "swap_probe_2026": {
+      "source": "docs/research/R1_COST_MODEL_MANIFEST.md",
+      "observed_date": "2026-12-14",
+      "swap_long": -6.51,
+      "swap_short": 2.98,
+      "intraday_rule": "Positions closed <= 20:00 UTC do not cross 17:00 America/New_York rollover."
+    },
+    "preliminary_spread_2026_11": {
+      "source": "docs/research/R1_COST_MODEL_MANIFEST.md (EMA920_v11_spreaddiag)",
+      "window": "2026-11-01..2026-11-27 (24 days)",
+      "note": "Aggregated M5 summary for November 2026 only; NOT valid for validator period '2026-01..2026-10' and lacks raw bid/ask measurements with source_sequence."
+    }
+  },
+  "m1_spread_2026_feasibility": {
+    "m1_authorized": false,
+    "status": "FEASIBLE_ONLY_VIA_PO_MT5_DEMO_EXPORT_IF_HISTORY_EXISTS",
+    "findings": [
+      "Existing November 2026 spread table in R1_COST_MODEL_MANIFEST.md fails validator contract (wrong period 2026-11 vs 2026-01..2026-10, no raw bid/ask quotes, no source_sequence, not in REPO_APPROVED_SPREAD_SOURCE_SHA256S).",
+      "Free third-party tick archives do not represent OANDA_Global-Demo-1 / XAUUSD.sml and cannot be used without explicit DO exception.",
+      "R1_DATA_PROBE_SUMMARY.json confirmed M1 bar presence at 2026-09-03T08:34:00Z on OANDA_Global-Demo-1, but did not probe 2026-01..2026-10 tick availability.",
+      "Collecting >= 30 bid/ask samples per active UTC hour {0..21, 23} across months 1..10/2026 requires PO to run a read-only MT5 tick probe/export on Windows against OANDA_Global-Demo-1, followed by DO approval into REPO_APPROVED_SPREAD_SOURCE_SHA256S and REPO_APPROVED_M1_DECISION_SHA256S."
+    ]
+  },
+  "source_assessment": [
+    {
+      "name": "OANDA Global Markets Our Pricing & Our Charges",
+      "urls": [
+        "https://www.oanda.com/bvi-en/cfds/our-pricing/",
+        "https://www.oanda.com/bvi-en/cfds/our-charges/",
+        "https://www.oanda.com/bvi-en/cfds/spreads-margin/"
+      ],
+      "assessment": "INSUFFICIENT_FOR_2025_AUTHORITY",
+      "findings": "Documents two pricing models (spread-only vs commission + core spread pricing) and non-trading charges (withdrawal/inactivity), but does not specify historical 2025 commission/fee schedule for OANDA_Global-Demo-1 XAUUSD.sml."
+    },
+    {
+      "name": "OANDA Global Markets Financing Costs",
+      "urls": [
+        "https://www.oanda.com/bvi-en/cfds/financing-costs/"
+      ],
+      "assessment": "PARTIAL_METHODOLOGY_ONLY",
+      "findings": "Documents overnight financing formula (size * rate / DAYS with DAYS=365 for MT5, T+2 settlement, triple financing on Wednesday, 5pm ET cutoff) and hosts an interactive historical date selector (2020-2029) for generic 'Gold' (10 units), but does not provide downloadable/verifiable 2025 MT5 swap_long/swap_short values bound to XAUUSD.sml on OANDA_Global-Demo-1."
+    }
+  ],
+  "blockers": [
+    "No verified 2025 historical evidence for commission_usd, fee_usd, swap_long, and swap_short on OANDA_Global-Demo-1 / XAUUSD.sml covering [2025-01-01T00:00:00Z, 2026-01-01T00:00:00Z).",
+    "Observed 2026 commission=0/fee=0 and swap_long=-6.51/swap_short=2.98 cannot be extrapolated to 2025.",
+    "M1 fallback remains unauthorized (REPO_APPROVED_M1_DECISION_SHA256S and REPO_APPROVED_SPREAD_SOURCE_SHA256S are empty) and no 2026-01..2026-10 raw bid/ask spread source has been acquired."
+  ],
+  "po_action_required": true,
+  "po_artifacts": [
+    "2025 historical commission, fee, and swap evidence for XAUUSD.sml on OANDA_Global-Demo-1 (e.g., 2025 MT5 deal/statement history or archived broker fee/swap schedule covering [2025-01-01T00:00:00Z, 2026-01-01T00:00:00Z), anonymized, with SHA-256).",
+    "If DO later considers M1 fallback: run read-only MT5 tick probe/export on Windows for 2026-01..2026-10 on OANDA_Global-Demo-1 / XAUUSD.sml to verify >=30 bid/ask quotes per UTC hour {0..21, 23} across all 10 months.",
+    "Do not include account numbers, passwords, tokens, or personal paths."
+  ]
+}
