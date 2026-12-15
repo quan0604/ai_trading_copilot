@@ -452,3 +452,13 @@ Theo R1-DO-038, bổ sung adversarial QA tổng hợp và báo cáo độc lập
 | `tests/test_exp010_r1_independent_qa.py` | Thêm 6 probe QA độc lập |
 | `docs/reviews/EXP-010-R1_QA_REPORT.md` | Findings, scope, verdict và evidence |
 | `CHANGELOG.md` | Ghi nhận bàn giao QA |
+
+## [EXP-010-R1-QA-R1] 2026-12-15 — Xác minh độc lập trên Windows
+
+Rà soát lại tại Windows/Python 3.13.1 với pytest 8.3.4. Cập nhật evidence thành **focused 16 passed, 1 skipped; full suite 198 passed, 1 skipped**. Skip symlink do tài khoản thiếu quyền tạo symbolic link (`WinError 1314`); cleanup callback pytest phát `PermissionError` sau khi suite đã kết thúc thành công. Bổ sung probe synthetic xác nhận adapter chưa áp external-storage guard cho destination do caller chọn. Verdict vẫn `REMEDIATION_REQUIRED`. Không sửa adapter/protocol/P01, không tải raw.
+
+| File | Thay đổi |
+|---|---|
+| `tests/test_exp010_r1_independent_qa.py` | Skip rõ ràng khi Windows không cấp quyền symlink; thêm probe arbitrary destination |
+| `docs/reviews/EXP-010-R1_QA_REPORT.md` | Ghi lại findings/evidence trên môi trường Windows |
+| `CHANGELOG.md` | Cập nhật kết quả kiểm chứng và giới hạn môi trường |

@@ -1,4 +1,6 @@
 """Independent adversarial probes for EXP-010-R1 (synthetic data only)."""
+import errno
+import hashlib
 import tempfile
 import unittest
 import zipfile
@@ -61,10 +63,26 @@ class IndependentQA(unittest.TestCase):
 
     def test_external_symlink_parent_resolves_and_is_accepted(self):
         outside = self.root / "outside"; outside.mkdir()
-        link = self.root / "link"; link.symlink_to(outside, target_is_directory=True)
+        link = self.root / "link"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314 or error.errno in (errno.EPERM, errno.EACCES):
+                self.skipTest(f"symlink creation not permitted by this Windows account: {error}")
+            raise
         with patch("urllib.request.urlopen", return_value=Response(b"bad")):
             with self.assertRaises(HistDataError): download_archive("https://www.histdata.com/x", link / "out.zip")
         self.assertEqual(list(outside.iterdir()), [])
+
+    def test_arbitrary_destination_is_accepted_without_external_storage_policy(self):
+        # The adapter has no repository-root or external-storage contract input.
+        payload = self.root / "payload.zip"
+        archive(payload)
+        destination = self.root / "caller-chosen" / "out.zip"
+        with patch("urllib.request.urlopen", return_value=Response(payload.read_bytes())):
+            result = download_archive("https://www.histdata.com/x", destination)
+        self.assertTrue(destination.exists())
+        self.assertEqual(result["archive_sha256"], hashlib.sha256(destination.read_bytes()).hexdigest())
 
 
 if __name__ == "__main__": unittest.main()
