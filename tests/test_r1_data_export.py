@@ -498,3 +498,127 @@ def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
     )
     assert rep_with_auth.manifest_ok is True
     assert rep_with_auth.unverified_empty_partitions == 0
+
+
+def _write_ready_dataset(tmp_path: Path, mode: str, final_row_values: tuple[str, ...]) -> Path:
+    """Create a minimal dataset where all conditions except the final row are DATA_READY."""
+    part_dir = tmp_path / mode
+    part_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = part_dir / "2024-09-15.csv"
+
+    rows: list[str] = []
+    if mode == "ticks":
+        rows.append("seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags")
+    else:
+        rows.append("seq_idx,raw_ts_s,utc_ts_ms,utc_iso,server_offset_h,open,high,low,close,tick_volume,spread,real_volume")
+
+    def _fmt_row(seq: int, utc_dt: dt.datetime, vals: tuple[str, ...]) -> str:
+        utc_ms = exp.datetime_to_utc_ms(utc_dt)
+        srv_ms = exp.utc_ms_to_server_epoch_ms(utc_ms)
+        _, offset_h = exp.server_epoch_ms_to_utc_ms(srv_ms)
+        utc_iso = utc_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        if mode == "ticks":
+            bid_s, ask_s = vals
+            return f"{seq},{srv_ms},{utc_ms},{utc_iso},{offset_h},{bid_s},{ask_s},{bid_s},0,0.0,6"
+        o_s, h_s, l_s, c_s = vals
+        return f"{seq},{srv_ms // 1000},{utc_ms},{utc_iso},{offset_h},{o_s},{h_s},{l_s},{c_s},42,320,0"
+
+    good_vals = ("2650.10", "2650.40") if mode == "ticks" else ("2650.0", "2651.0", "2649.5", "2650.5")
+    seq = 0
+    # 102 days in late 2024, 2 rows/day (00:00Z & 00:15Z) -> >=101 D1 days and >=201 M15 buckets
+    base_2024 = dt.datetime(2024, 9, 15, 0, 0, tzinfo=UTC)
+    for d_idx in range(102):
+        day_dt = base_2024 + dt.timedelta(days=d_idx)
+        for m_off in (0, 15):
+            rows.append(_fmt_row(seq, day_dt + dt.timedelta(minutes=m_off), good_vals))
+            seq += 1
+
+    # 12 months in 2025
+    for month in range(1, 13):
+        rows.append(_fmt_row(seq, dt.datetime(2025, month, 1, 12, 0, tzinfo=UTC), good_vals))
+        seq += 1
+
+    # Final target row under test
+    rows.append(_fmt_row(seq, dt.datetime(2025, 12, 15, 12, 0, tzinfo=UTC), final_row_values))
+    csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    manifest = {
+        "metadata": {"timestamp_basis": exp.TIMESTAMP_BASIS},
+        "partitions": {
+            "2024-09-15": {
+                "status": "VERIFIED",
+                "relative_path": f"{mode}/2024-09-15.csv",
+                "sha256": exp.sha256_file(csv_path),
+                "start_utc": "2024-09-15T00:00:00Z",
+                "end_utc": "2026-01-01T00:00:00Z",
+            }
+        },
+    }
+    (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    cal_csv = tmp_path / "cal.csv"
+    cal_lines = ["event_id,occurrence_id,event_name,currency,importance,utc_iso"]
+    cal_start = dt.datetime(2025, 1, 2, 13, 30, tzinfo=UTC)
+    for i in range(260):
+        c_dt = cal_start + dt.timedelta(days=i)
+        cal_lines.append(f"{i},{i},Evt,USD,HIGH,{c_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}")
+    cal_csv.write_text("\n".join(cal_lines) + "\n", encoding="utf-8")
+    return cal_csv
+
+
+@pytest.mark.parametrize(
+    "bid,ask,kind",
+    [
+        ("nan", "2650.40", "invalid"),
+        ("2650.10", "nan", "invalid"),
+        ("inf", "2650.40", "invalid"),
+        ("-inf", "2650.40", "invalid"),
+        ("0.0", "2650.40", "invalid"),
+        ("-1.0", "2650.40", "invalid"),
+        ("2650.10", "0.0", "invalid"),
+        ("2650.10", "-1.0", "invalid"),
+        ("bad", "2650.40", "invalid"),
+        ("2650.10", "bad", "invalid"),
+        ("2.0", "1.0", "neg_spread"),
+    ],
+)
+def test_f10_blocks_nonfinite_nonpositive_and_negative_spread_quotes(
+    tmp_path: Path, bid: str, ask: str, kind: str
+):
+    cal_csv = _write_ready_dataset(tmp_path, "ticks", (bid, ask))
+    rep = val.validate_dataset(
+        tmp_path,
+        "ticks",
+        calendar_csv=cal_csv,
+        calendar_point_in_time_verified=True,
+    )
+    if kind == "invalid":
+        assert rep.invalid_quotes > 0
+    else:
+        assert rep.negative_spreads > 0
+    assert rep.verdict != "DATA_READY_REAL_TICKS"
+
+
+@pytest.mark.parametrize(
+    "ohlc",
+    [
+        ("nan", "2651.0", "2649.5", "2650.5"),
+        ("2650.0", "inf", "2649.5", "2650.5"),
+        ("2650.0", "2651.0", "-inf", "2650.5"),
+        ("2650.0", "2651.0", "2649.5", "bad"),
+        ("0.0", "2651.0", "2649.5", "2650.5"),
+        ("2650.0", "2651.0", "-1.0", "2650.5"),
+        ("2650.0", "2650.2", "2649.5", "2650.5"),
+        ("2650.0", "2651.0", "2650.2", "2650.5"),
+    ],
+)
+def test_f10_m1_blocks_nonfinite_nonpositive_and_invalid_ohlc(tmp_path: Path, ohlc: tuple[str, str, str, str]):
+    cal_csv = _write_ready_dataset(tmp_path, "m1", ohlc)
+    rep = val.validate_dataset(
+        tmp_path,
+        "m1",
+        calendar_csv=cal_csv,
+        calendar_point_in_time_verified=True,
+    )
+    assert rep.invalid_quotes > 0
+    assert rep.verdict != "DATA_READY_M1_FALLBACK"

@@ -13,6 +13,7 @@ import csv
 import datetime as dt
 import gzip
 import json
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,6 +61,15 @@ class ValidationReport:
     calendar_days_covered: int = 0
     calendar_high_impact_usd: int = 0
     verdict: str = "DATA_PARTIAL"
+
+
+def _parse_finite_float(val: Any) -> float | None:
+    """Parse a float value and return None if unparseable or non-finite (NaN/Inf)."""
+    try:
+        x = float(val)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
 
 
 def _iter_csv_rows(path: Path) -> Iterator[dict[str, str]]:
@@ -231,18 +241,26 @@ def validate_dataset(
             prev_seq = seq_idx
 
             if mode == "ticks":
-                bid = float(row["bid"])
-                ask = float(row["ask"])
-                if bid <= 0.0 or ask <= 0.0:
+                bid = _parse_finite_float(row.get("bid"))
+                ask = _parse_finite_float(row.get("ask"))
+                if bid is None or ask is None or bid <= 0.0 or ask <= 0.0:
                     report.invalid_quotes += 1
                 elif ask < bid:
                     report.negative_spreads += 1
             else:
-                o = float(row["open"])
-                h = float(row["high"])
-                l = float(row["low"])
-                c = float(row["close"])
-                if min(o, h, l, c) <= 0.0 or h < max(o, c, l) or l > min(o, c, h):
+                o = _parse_finite_float(row.get("open"))
+                h = _parse_finite_float(row.get("high"))
+                l = _parse_finite_float(row.get("low"))
+                c = _parse_finite_float(row.get("close"))
+                if (
+                    o is None
+                    or h is None
+                    or l is None
+                    or c is None
+                    or min(o, h, l, c) <= 0.0
+                    or h < max(o, c, l)
+                    or l > min(o, c, h)
+                ):
                     report.invalid_quotes += 1
 
             if utc_ms < dev_start_ms:
@@ -311,6 +329,7 @@ def validate_dataset(
         and report.unverified_empty_partitions == 0
         and report.total_rows > 0
         and report.invalid_quotes == 0
+        and report.negative_spreads == 0
         and report.non_monotonic_ts == 0
         and report.timestamp_errors == 0
         and report.warmup_ok
