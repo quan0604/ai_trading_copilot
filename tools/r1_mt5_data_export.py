@@ -398,7 +398,7 @@ def _extract_field(row: Any, name: str, idx: int, default: Any = 0) -> Any:
             return default
 
 
-def export_partition(
+def _export_partition(
     client: MT5Client,
     *,
     symbol: str,
@@ -631,7 +631,7 @@ def export_partition(
             error=empty_error,
             fetched_count=fetched_count,
             filtered_out_count=filtered_out_count,
-            filter_reasons=filter_reasons or None,
+            filter_reasons=filter_reasons,
         )
     else:
         tmp_path.replace(file_path)
@@ -662,11 +662,80 @@ def export_partition(
             exported_at_utc=now_iso,
             fetched_count=fetched_count,
             filtered_out_count=filtered_out_count,
-            filter_reasons=filter_reasons or None,
+            filter_reasons=filter_reasons,
         )
 
     manifest.setdefault("partitions", {})[partition_id] = rec.__dict__
     return rec
+
+
+def export_partition(
+    client: MT5Client, *, authority_paths: dict[str, Path] | None = None, **kwargs: Any
+) -> PartitionRecord:
+    """Export one partition after verifying the same authority contract as run_export."""
+    holidays, _ = _verify_export_authorities(authority_paths, kwargs.get("mode", ""))
+    if kwargs.get("verified_holidays") is not None and kwargs["verified_holidays"] != holidays:
+        raise ValueError("verified_holidays differs from verified session authority")
+    kwargs["verified_holidays"] = holidays
+    return _export_partition(client, **kwargs)
+
+
+def _verify_export_authorities(
+    paths: dict[str, Path] | None, mode: str
+) -> tuple[set[str], dict[str, str]]:
+    """Validate all authority artifacts before opening or resuming an export."""
+    import r1_data_validator as val  # lazy import avoids the module dependency cycle
+
+    if mode not in ("ticks", "m1"):
+        raise ValueError("Unsupported export mode")
+    required = {"session", "calendar", "cost", "symbol_spec", "calendar_csv"}
+    if not isinstance(paths, dict) or set(paths) != required:
+        raise ValueError("Export requires session, calendar, cost, symbol_spec and calendar_csv authority paths")
+    try:
+        objects = {}
+        for key in required - {"calendar_csv"}:
+            obj = json.loads(Path(paths[key]).read_text(encoding="utf-8"))
+            if not isinstance(obj, dict):
+                raise ValueError(f"{key} authority must be a JSON object")
+            objects[key] = obj
+        session, calendar, cost, spec = (objects[k] for k in ("session", "calendar", "cost", "symbol_spec"))
+        errors = []
+        _, errs = val._verify_session_authority(session, base_dir=Path(paths["session"]).parent)
+        errors.extend(errs)
+        _, errs = val._verify_symbol_spec_authority(spec, base_dir=Path(paths["symbol_spec"]).parent)
+        errors.extend(errs)
+        _, _, errs = val._verify_cost_authority(
+            cost, mode, base_dir=Path(paths["cost"]).parent,
+            trusted_authority_root=val.REPO_TRUSTED_AUTHORITY_ROOT if mode == "m1" else None,
+        )
+        errors.extend(errs)
+        csv_path = Path(paths["calendar_csv"])
+        days = set()
+        with csv_path.open(encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            if not {"utc_iso", "known_at_utc", "currency", "importance"} <= set(reader.fieldnames or []):
+                raise ValueError("calendar CSV missing required columns")
+            for row in reader:
+                instant = parse_utc_iso(row["utc_iso"])
+                known = parse_utc_iso(row["known_at_utc"])
+                if known > instant:
+                    errors.append("calendar CSV contains retrospective event")
+                if row["currency"] == "USD" and row["importance"] == "HIGH":
+                    if val.DEV_START <= instant < val.DEV_END:
+                        days.add(instant.date())
+        ok, no_event, errs = val._verify_calendar_authority(
+            calendar, csv_path, days, base_dir=Path(paths["calendar"]).parent
+        )
+        errors.extend(errs)
+        if not ok or not days or len(days) + no_event != 365:
+            errors.append("calendar authority does not cover DEV 2025")
+        if errors:
+            raise ValueError("; ".join(errors))
+        refs = {"session_sha256": session["sha256"], "calendar_sha256": calendar["calendar_sha256"],
+                "cost_sha256": cost["sha256"], "symbol_spec_sha256": spec["sha256"]}
+        return set(session["verified_holidays"]), refs
+    except (OSError, KeyError, TypeError, AttributeError, csv.Error, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid export authority: {exc}") from exc
 
 
 def run_export(
@@ -683,9 +752,16 @@ def run_export(
     compress: bool = True,
     verified_holidays: set[str] | None = None,
     authority_refs: dict[str, Any] | None = None,
+    authority_paths: dict[str, Path] | None = None,
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
     """Run full chunked export with Demo verification, resume, and manifest persistence."""
+    verified_days, verified_refs = _verify_export_authorities(authority_paths, mode)
+    if verified_holidays is not None and verified_holidays != verified_days:
+        raise ValueError("verified_holidays differs from verified session authority")
+    if authority_refs is not None and authority_refs != verified_refs:
+        raise ValueError("authority_refs differs from verified authority")
+    verified_holidays, authority_refs = verified_days, verified_refs
     if not client.initialize():
         raise RuntimeError(f"MT5 initialize() failed: {client.last_error()}")
 
@@ -744,7 +820,7 @@ def run_export(
 
         chunks = iter_utc_day_chunks(start_utc, end_utc)
         for c_start, c_end in chunks:
-            export_partition(
+            _export_partition(
                 client,
                 symbol=symbol,
                 mode=mode,
@@ -777,6 +853,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-compress", action="store_true")
     p.add_argument("--session-authority-json", default=None)
     p.add_argument("--calendar-authority-json", default=None)
+    p.add_argument("--calendar-csv", default=None)
     p.add_argument("--cost-authority-json", default=None)
     p.add_argument("--symbol-spec-authority-json", default=None)
     return p
@@ -785,55 +862,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        handlers=[
-            logging.FileHandler(out_dir / "acquisition.log", encoding="utf-8"),
-            logging.StreamHandler(),
-        ],
-    )
+    paths = {"session": args.session_authority_json, "calendar": args.calendar_authority_json,
+             "cost": args.cost_authority_json, "symbol_spec": args.symbol_spec_authority_json,
+             "calendar_csv": args.calendar_csv}
+    try:
+        if not all(paths.values()):
+            raise ValueError("Export requires all authority JSON files and --calendar-csv")
+        authority_paths = {key: Path(value) for key, value in paths.items()}
+        _verify_export_authorities(authority_paths, args.mode)
+    except ValueError as exc:
+        print(f"Authority validation failed: {exc}")
+        return 2
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logger = logging.getLogger("r1_mt5_data_export")
-
-    import MetaTrader5 as mt5  # imported lazily for offline testability
-
-    verified_holidays: set[str] | None = None
-    authority_refs: dict[str, Any] = {}
-    if args.session_authority_json:
-        sess_obj = json.loads(Path(args.session_authority_json).read_text(encoding="utf-8"))
-        if isinstance(sess_obj.get("verified_holidays"), list):
-            verified_holidays = {str(d) for d in sess_obj["verified_holidays"]}
-        if sess_obj.get("sha256"):
-            authority_refs["session_sha256"] = sess_obj["sha256"]
-    if args.calendar_authority_json:
-        cal_obj = json.loads(Path(args.calendar_authority_json).read_text(encoding="utf-8"))
-        if cal_obj.get("calendar_sha256"):
-            authority_refs["calendar_sha256"] = cal_obj["calendar_sha256"]
-    if args.cost_authority_json:
-        cost_obj = json.loads(Path(args.cost_authority_json).read_text(encoding="utf-8"))
-        if cost_obj.get("sha256"):
-            authority_refs["cost_sha256"] = cost_obj["sha256"]
-    if args.symbol_spec_authority_json:
-        spec_obj = json.loads(Path(args.symbol_spec_authority_json).read_text(encoding="utf-8"))
-        if spec_obj.get("sha256"):
-            authority_refs["symbol_spec_sha256"] = spec_obj["sha256"]
-
-    manifest = run_export(
-        mt5,
-        symbol=args.symbol,
-        mode=args.mode,
-        start_utc=parse_utc_iso(args.start_utc),
-        end_utc=parse_utc_iso(args.end_utc),
-        out_dir=out_dir,
-        max_retries=args.max_retries,
-        backoff_sec=args.backoff_sec,
-        compress=not args.no_compress,
-        verified_holidays=verified_holidays,
-        authority_refs=authority_refs or None,
-        logger=logger,
-    )
+    import MetaTrader5 as mt5  # imported only after offline authority validation
+    try:
+        manifest = run_export(
+            mt5, symbol=args.symbol, mode=args.mode,
+            start_utc=parse_utc_iso(args.start_utc), end_utc=parse_utc_iso(args.end_utc),
+            out_dir=out_dir, max_retries=args.max_retries, backoff_sec=args.backoff_sec,
+            compress=not args.no_compress, authority_paths=authority_paths, logger=logger,
+        )
+    except ValueError as exc:
+        print(f"Authority validation failed: {exc}")
+        return 2
     parts = manifest.get("partitions", {})
     verified = sum(1 for p in parts.values() if p.get("status") == "VERIFIED")
     empty_holiday = sum(1 for p in parts.values() if p.get("status") == "EMPTY_HOLIDAY")

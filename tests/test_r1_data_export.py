@@ -21,6 +21,15 @@ import r1_mt5_data_export as exp  # noqa: E402
 UTC = dt.timezone.utc
 
 
+def _run_io_test_export(*args, **kwargs):
+    # Isolate partition/resume I/O tests from the separately tested authority gate.
+    from unittest.mock import patch
+    refs = kwargs.get("authority_refs") or {}
+    holidays = kwargs.get("verified_holidays") or set()
+    with patch.object(exp, "_verify_export_authorities", return_value=(holidays, refs)):
+        return exp.run_export(*args, **kwargs)
+
+
 class FakeMT5:
     def __init__(
         self,
@@ -183,7 +192,7 @@ def test_chunk_boundaries_half_open_and_duplicate_timestamps(tmp_path: Path):
         _tick(d1),  # exact end -> excluded
     ]
     client = FakeMT5(tick_batches=[batch])
-    manifest = exp.run_export(
+    manifest = _run_io_test_export(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -208,7 +217,7 @@ def test_retry_empty_resume_and_no_overwrite(tmp_path: Path):
     # Day 2 (2025-01-02): fails once (None), then succeeds on retry
     t_day2 = [_tick(dt.datetime(2025, 1, 2, 10, 0, tzinfo=UTC))]
     client = FakeMT5(tick_batches=[[], None, t_day2])
-    manifest = exp.run_export(
+    manifest = _run_io_test_export(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -224,7 +233,7 @@ def test_retry_empty_resume_and_no_overwrite(tmp_path: Path):
 
     # Resume should skip already VERIFIED 2025-01-02 without calling copy_ticks_range for it.
     client2 = FakeMT5(tick_batches=[[]])
-    exp.run_export(
+    _run_io_test_export(
         client2,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -240,7 +249,7 @@ def test_retry_empty_resume_and_no_overwrite(tmp_path: Path):
     fpath = tmp_path / manifest["partitions"]["2025-01-02"]["relative_path"]
     fpath.write_bytes(b"corrupted")
     with pytest.raises(exp.PartitionOverwriteError):
-        exp.run_export(
+        _run_io_test_export(
             FakeMT5(),
             symbol=exp.EXPECTED_SYMBOL,
             mode="ticks",
@@ -256,7 +265,7 @@ def test_retry_exhaustion_marks_failed(tmp_path: Path):
     d0 = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
     d1 = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
     client = FakeMT5(tick_batches=[None, None])
-    manifest = exp.run_export(
+    manifest = _run_io_test_export(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -279,7 +288,7 @@ def test_validator_warmup_coverage_and_calendar_authority(tmp_path: Path):
         _m1(dt.datetime(2025, 1, 2, 20, 0, tzinfo=UTC)),
     ]
     client = FakeMT5(rate_batches=[bars])
-    exp.run_export(
+    _run_io_test_export(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="m1",
@@ -324,7 +333,7 @@ def test_f08_spring_forward_gap_rejected_and_validator_detects_double_offset(tmp
     d0 = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
     d1 = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
     bars = [_m1(dt.datetime(2025, 1, 2, 10, 0, tzinfo=UTC))]
-    manifest = exp.run_export(
+    manifest = _run_io_test_export(
         FakeMT5(rate_batches=[bars]),
         symbol=exp.EXPECTED_SYMBOL,
         mode="m1",
@@ -376,7 +385,7 @@ def test_f08_november_fold_sparse_and_utc_iso_mismatch(tmp_path: Path):
     assert exp.server_epoch_ms_to_utc_ms(srv_ms, is_dst_fold=True) == (f2_ms, 2)
 
     # Export a Python MT5 UTC-epoch tick, then verify valid UTC row passes and utc_iso mismatch fails
-    exp.run_export(
+    _run_io_test_export(
         FakeMT5(tick_batches=[[_tick(dt.datetime(2025, 11, 2, 4, 0, tzinfo=UTC))]]),
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -427,7 +436,7 @@ def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
     # 1. Empty array [] with last_error != (1, "Success") must retry and mark FAILED
     err_dir = tmp_path / "err_empty"
     err_client = EmptyWithErrorMT5()
-    manifest_err = exp.run_export(
+    manifest_err = _run_io_test_export(
         err_client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -443,7 +452,7 @@ def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
 
     # 2. Empty array [] with (1, "Success") on weekday without verified_holidays -> EMPTY_UNVERIFIED
     unver_dir = tmp_path / "unver_empty"
-    manifest_unver = exp.run_export(
+    manifest_unver = _run_io_test_export(
         FakeMT5(tick_batches=[[]]),
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -466,7 +475,7 @@ def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
     oob_dir = tmp_path / "oob_empty"
     d_start = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
     d_end = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
-    manifest_oob = exp.run_export(
+    manifest_oob = _run_io_test_export(
         FakeMT5(tick_batches=[[_tick(d_end)]]),
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -482,7 +491,7 @@ def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
 
     # 4. Weekday EMPTY_HOLIDAY requires session_authority["verified_holidays"] in validator
     hol_dir = tmp_path / "hol_auth"
-    manifest_hol = exp.run_export(
+    manifest_hol = _run_io_test_export(
         FakeMT5(tick_batches=[[]]),
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -718,7 +727,7 @@ def _write_full_synthetic_dataset(
                 "status": "EMPTY_HOLIDAY",
                 "start_utc": start_utc,
                 "end_utc": end_utc,
-                "row_count": 0,
+                "row_count": 0, "fetched_count": 0, "filtered_out_count": 0, "filter_reasons": {},
             }
         else:
             csv_path = part_dir / f"{part_id}.csv"
@@ -750,7 +759,7 @@ def _write_full_synthetic_dataset(
                 "sha256": exp.sha256_file(csv_path),
                 "start_utc": start_utc,
                 "end_utc": end_utc,
-                "row_count": seq,
+                "row_count": seq, "fetched_count": seq, "filtered_out_count": 0, "filter_reasons": {},
             }
         cur = next_day
 
@@ -856,16 +865,19 @@ def test_f11_rejects_sparse_12_month_and_sparse_warmup_mocks(tmp_path: Path):
         ("m1", "SYNTHETIC_VALIDATED_M1"),
     ],
 )
-def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode: str, expected_verdict: str):
+def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode: str, expected_verdict: str, monkeypatch):
     data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / mode, mode)
     trusted_root = tmp_path / f"{mode}_trusted"
+    cost = _make_cost_authority(data_dir, trusted_root=trusted_root)
+    monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", trusted_root)
+    monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
     rep = val.validate_dataset(
         data_dir,
         mode,
         calendar_csv=cal_csv,
         calendar_authority=_make_calendar_authority(cal_csv),
         session_authority=_make_session_authority(data_dir),
-        cost_authority=_make_cost_authority(data_dir, trusted_root=trusted_root),
+        cost_authority=cost,
         symbol_spec_authority=_make_symbol_spec_authority(data_dir),
         trusted_authority_root=trusted_root,
         validation_mode="synthetic",
@@ -916,7 +928,7 @@ def test_f12_calendar_pit_authority_rejects_eur_low_and_hash_mismatch(tmp_path: 
     d1 = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
     bars = [_m1(dt.datetime(2025, 1, 2, 7, 0, tzinfo=UTC))]
     client = FakeMT5(rate_batches=[bars])
-    exp.run_export(
+    _run_io_test_export(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="m1",
@@ -1027,7 +1039,10 @@ def _make_symbol_spec_authority(root: Path | None = None, **overrides: Any) -> d
     ev_path = "symbol_spec_evidence.json"
     if root is not None:
         ev_file = root / ev_path
-        ev_file.write_text(json.dumps({"symbol": exp.EXPECTED_SYMBOL, **exp.EXPECTED_SYMBOL_SPEC}), encoding="utf-8")
+        ev_file.write_text(json.dumps({"symbol": exp.EXPECTED_SYMBOL, "currency": exp.EXPECTED_CURRENCY,
+            "server": exp.EXPECTED_SERVER, "period": "2025", "source": "OANDA_Global-Demo-1_SPEC_2025",
+            "effective_from_utc": "2025-01-01T00:00:00Z", "effective_to_utc": "2026-01-01T00:00:00Z",
+            **exp.EXPECTED_SYMBOL_SPEC}), encoding="utf-8")
         sha = exp.sha256_file(ev_file)
     spec: dict[str, Any] = {
         "period": "2025",
@@ -1060,18 +1075,23 @@ def _make_cost_authority(root: Path | None = None, *, trusted_root: Path | None 
     hourly_samples = overrides.get("hourly_spread_samples", {str(h): 30 for h in (*range(0, 22), 23)})
     if root is not None:
         ev_file = root / ev_path
-        ev_file.write_text(json.dumps({"period": "2025", "symbol": exp.EXPECTED_SYMBOL, "commission_usd": 0.0, "fee_usd": 0.0, "swap_long": -6.51, "swap_short": 2.98}), encoding="utf-8")
+        ev_file.write_text(json.dumps({"period": "2025", "symbol": exp.EXPECTED_SYMBOL, "currency": exp.EXPECTED_CURRENCY,
+            "server": exp.EXPECTED_SERVER, "source": "OANDA_Global-Demo-1_COST_2025",
+            "effective_from_utc": "2025-01-01T00:00:00Z", "effective_to_utc": "2026-01-01T00:00:00Z",
+            "commission_usd": 0.0, "fee_usd": 0.0, "swap_long": -6.51, "swap_short": 2.98}), encoding="utf-8")
         sha = exp.sha256_file(ev_file)
         sp_file = root / sp_path
-        sp_file.write_text(
-            json.dumps({
-                "symbol": exp.EXPECTED_SYMBOL,
-                "unit": "points",
-                "period": "2026-01..2026-10",
-                "hourly_spread_samples": hourly_samples,
-            }),
-            encoding="utf-8",
-        )
+        spread = {"symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER,
+                  "source": "SYNTHETIC_TEST", "unit": "USD", "period": "2026-01..2026-10",
+                  "hourly_spread_samples": hourly_samples,
+                  "hourly_spread_medians": {h: 0.25 for h in hourly_samples},
+                  "measurements": [
+                      {"quote_id": f"{m}-{h}-{n}", "utc": f"2026-{m:02d}-02T{int(h):02d}:{n:02d}:00Z",
+                       "bid": 2000.0, "ask": 2000.25}
+                      for m in range(1, 11) for h, count in hourly_samples.items()
+                      for n in range(count // 10)
+                  ]}
+        sp_file.write_text(json.dumps(spread), encoding="utf-8")
         sp_sha = exp.sha256_file(sp_file)
     if trusted_root is not None:
         trusted_root.mkdir(parents=True, exist_ok=True)
@@ -1115,7 +1135,7 @@ def _make_cost_authority(root: Path | None = None, *, trusted_root: Path | None 
 
 
 def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insufficient_m1_spread(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch,
 ):
     # 1. verify_demo_environment rejects currency != "USD" and mismatched symbol specs
     with pytest.raises(exp.DemoGuardError):
@@ -1160,12 +1180,16 @@ def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insuf
     # 3. M1 spread sufficiency: any active UTC hour (0..21, 23) with < 30 samples blocks DATA_READY_M1_FALLBACK
     insufficient_samples = {str(h): 30 for h in (*range(0, 22), 23)}
     insufficient_samples["14"] = 29
+    low_root = tmp_path / "low_trusted"
+    low_cost = _make_cost_authority(data_dir, trusted_root=low_root, hourly_spread_samples=insufficient_samples)
+    monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", low_root)
+    monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({low_cost["do_decision_sha256"]}))
     rep_low_spread = val.validate_dataset(
         data_dir,
         "m1",
         calendar_csv=cal_csv,
         calendar_authority=cal_auth,
-        cost_authority=_make_cost_authority(hourly_spread_samples=insufficient_samples),
+        cost_authority=low_cost,
         symbol_spec_authority=_make_symbol_spec_authority(),
     )
     assert rep_low_spread.m1_spread_ok is False
@@ -1174,13 +1198,16 @@ def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insuf
 
     # 4. >= 30 samples on all active hours (0..21, 23) passes synthetic validation
     trusted_root = tmp_path / "m1_full_trusted"
+    cost = _make_cost_authority(data_dir, trusted_root=trusted_root)
+    monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", trusted_root)
+    monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
     rep_ok = val.validate_dataset(
         data_dir,
         "m1",
         calendar_csv=cal_csv,
         calendar_authority=cal_auth,
         session_authority=_make_session_authority(data_dir),
-        cost_authority=_make_cost_authority(data_dir, trusted_root=trusted_root),
+        cost_authority=cost,
         symbol_spec_authority=_make_symbol_spec_authority(data_dir),
         trusted_authority_root=trusted_root,
         validation_mode="synthetic",
@@ -1228,7 +1255,7 @@ def test_f14_row_count_mismatch_rejected_even_with_valid_sha(tmp_path: Path):
     exp_dir = tmp_path / "exp_f14"
     exp_manifest: dict = {"partitions": {}, "metadata": {}}
 
-    rec = exp.export_partition(
+    rec = exp._export_partition(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -1250,7 +1277,7 @@ def test_f14_row_count_mismatch_rejected_even_with_valid_sha(tmp_path: Path):
     # Backward-compatible resume when legacy manifest entry lacks new optional fields
     for legacy_key in ("fetched_count", "filtered_out_count", "filter_reasons"):
         exp_manifest["partitions"][rec.partition_id].pop(legacy_key, None)
-    resumed = exp.export_partition(
+    resumed = exp._export_partition(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -1272,7 +1299,7 @@ def test_f15_resume_identity_conflict_does_not_mutate_manifest(tmp_path: Path):
     out_dir = tmp_path / "exp_f15"
 
     client = FakeMT5(tick_batches=[[_tick(c_start + dt.timedelta(hours=1))]])
-    exp.run_export(
+    _run_io_test_export(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -1289,7 +1316,7 @@ def test_f15_resume_identity_conflict_does_not_mutate_manifest(tmp_path: Path):
 
     # 1. Conflicting requested_end_utc
     with pytest.raises(exp.ManifestIdentityError):
-        exp.run_export(
+        _run_io_test_export(
             FakeMT5(),
             symbol=exp.EXPECTED_SYMBOL,
             mode="ticks",
@@ -1304,7 +1331,7 @@ def test_f15_resume_identity_conflict_does_not_mutate_manifest(tmp_path: Path):
 
     # 2. Conflicting requested_start_utc
     with pytest.raises(exp.ManifestIdentityError):
-        exp.run_export(
+        _run_io_test_export(
             FakeMT5(),
             symbol=exp.EXPECTED_SYMBOL,
             mode="ticks",
@@ -1319,7 +1346,7 @@ def test_f15_resume_identity_conflict_does_not_mutate_manifest(tmp_path: Path):
 
     # 3. Conflicting symbol_spec (e.g. swap_long changed)
     with pytest.raises(exp.ManifestIdentityError):
-        exp.run_export(
+        _run_io_test_export(
             FakeMT5(symbol_overrides={"swap_long": -9.99}),
             symbol=exp.EXPECTED_SYMBOL,
             mode="ticks",
@@ -1338,7 +1365,7 @@ def test_f15_resume_identity_conflict_does_not_mutate_manifest(tmp_path: Path):
     manifest_path.write_text(json.dumps(tampered), encoding="utf-8")
     tampered_bytes = manifest_path.read_bytes()
     with pytest.raises(exp.ManifestIdentityError):
-        exp.run_export(
+        _run_io_test_export(
             FakeMT5(),
             symbol=exp.EXPECTED_SYMBOL,
             mode="ticks",
@@ -1454,7 +1481,7 @@ def test_r2_f01_python_mt5_uses_true_utc_without_server_offset(tmp_path: Path):
         "flags": 6,
     }
     client = FakeMT5(tick_batches=[[utc_tick]])
-    manifest = exp.run_export(
+    manifest = _run_io_test_export(
         client,
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -1502,7 +1529,7 @@ def test_r2_f08_immutable_dataset_identity_mapping_hash_and_authority_refs_on_re
     t_utc_ms = exp.datetime_to_utc_ms(dt.datetime(2025, 1, 2, 10, 0, tzinfo=UTC))
     tick = {"time": t_utc_ms // 1000, "time_msc": t_utc_ms, "bid": 2650.1, "ask": 2650.4, "last": 2650.1, "volume": 0, "volume_real": 0.0, "flags": 6}
     auth_refs = {"calendar_sha256": "abc123", "session_sha256": "def456"}
-    manifest = exp.run_export(
+    manifest = _run_io_test_export(
         FakeMT5(tick_batches=[[tick]]),
         symbol=exp.EXPECTED_SYMBOL,
         mode="ticks",
@@ -1522,7 +1549,7 @@ def test_r2_f08_immutable_dataset_identity_mapping_hash_and_authority_refs_on_re
     before_bytes = manifest_path.read_bytes()
 
     with pytest.raises(exp.ManifestIdentityError, match="authority_refs"):
-        exp.run_export(
+        _run_io_test_export(
             FakeMT5(),
             symbol=exp.EXPECTED_SYMBOL,
             mode="ticks",
@@ -2194,7 +2221,7 @@ def test_r5_f04_d1_completeness_rejects_sparse_hourly_ticks_missing_m15_bars(tmp
     assert any("2024-12-31" in e for e in rep.coverage_errors)
 
 
-def test_r5_f05_m1_do_decision_requires_explicit_do_approval_fields(tmp_path: Path):
+def test_r5_f05_m1_do_decision_requires_explicit_do_approval_fields(tmp_path: Path, monkeypatch):
     data_dir = tmp_path / "ds"
     data_dir.mkdir(parents=True, exist_ok=True)
     trusted_root = tmp_path / "trusted"
@@ -2204,6 +2231,8 @@ def test_r5_f05_m1_do_decision_requires_explicit_do_approval_fields(tmp_path: Pa
     do_file = trusted_root / "do_m1.json"
     # Missing authorized_by="DECISION_OWNER" and status="APPROVED"
     do_file.write_text(json.dumps({"decision_id": "R1-DO-M1", "m1_fallback_authorized": True, "symbol": exp.EXPECTED_SYMBOL}), encoding="utf-8")
+    monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", trusted_root)
+    monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({exp.sha256_file(do_file)}))
     ok_m1, _, errs_m1 = val._verify_cost_authority(
         {
             "period": "2025",
@@ -2374,12 +2403,6 @@ def test_qa_f07_exporter_cli_accepts_session_and_authority_refs(tmp_path: Path, 
         "--cost-authority-json", str(cost_p),
         "--symbol-spec-authority-json", str(spec_p),
     ])
-    assert rc == 0
-    manifest = json.loads((out_dir / "ticks" / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["partitions"]["2025-01-01"]["status"] == "EMPTY_HOLIDAY"
-    assert manifest["metadata"]["authority_refs"] == {
-        "session_sha256": "1" * 64,
-        "calendar_sha256": "2" * 64,
-        "cost_sha256": "3" * 64,
-        "symbol_spec_sha256": "4" * 64,
-    }
+    # Self-declared hashes and holidays cannot create an export.
+    assert rc == 2
+    assert not out_dir.exists()

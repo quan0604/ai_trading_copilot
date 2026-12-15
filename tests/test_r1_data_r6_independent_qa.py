@@ -60,19 +60,20 @@ def independent_data(tmp_path_factory):
         if rows:
             path = parts / f"{day}.csv"
             path.write_text(header + "".join(rows), encoding="utf-8", newline="")
-            rec.update(status="VERIFIED", relative_path=f"ticks/{day}.csv", sha256=digest(path), row_count=len(rows))
+            rec.update(status="VERIFIED", relative_path=f"ticks/{day}.csv", sha256=digest(path), row_count=len(rows), fetched_count=len(rows), filtered_out_count=0, filter_reasons={})
         else:
-            rec.update(status="EMPTY_HOLIDAY", row_count=0)
+            rec.update(status="EMPTY_HOLIDAY", row_count=0, fetched_count=0, filtered_out_count=0, filter_reasons={})
         partitions[str(day)] = rec
         day = nxt
     session_hash = write_json(data / "session.json", {"verified_holidays": []})
     session = {"source": "SYNTHETIC_QA", "evidence_path": "session.json", "sha256": session_hash, "verified_holidays": []}
     spec_fields = {"symbol": exp.EXPECTED_SYMBOL, "currency": exp.EXPECTED_CURRENCY, **exp.EXPECTED_SYMBOL_SPEC}
-    spec_hash = write_json(data / "spec.json", spec_fields)
-    common = {"period": "2025", "source": "SYNTHETIC_QA", "effective_from_utc": "2025-01-01T00:00:00Z", "effective_to_utc": "2026-01-01T00:00:00Z"}
+
+    common = {"period": "2025", "source": "SYNTHETIC_QA", "server": exp.EXPECTED_SERVER, "currency": exp.EXPECTED_CURRENCY, "effective_from_utc": "2025-01-01T00:00:00Z", "effective_to_utc": "2026-01-01T00:00:00Z"}
+    spec_hash = write_json(data / "spec.json", {**common, **spec_fields})
     spec = {**common, **spec_fields, "evidence_path": "spec.json", "sha256": spec_hash}
     costs = {"commission_usd": 0, "fee_usd": 0, "swap_long": -1, "swap_short": 1}
-    cost_hash = write_json(data / "cost.json", costs)
+    cost_hash = write_json(data / "cost.json", {**common, "symbol": exp.EXPECTED_SYMBOL, "currency": exp.EXPECTED_CURRENCY, **costs})
     cost = {**common, **costs, "evidence_path": "cost.json", "sha256": cost_hash, "verified": True}
     cal = data / "calendar.csv"
     with cal.open("w", encoding="utf-8", newline="") as f:
@@ -163,7 +164,7 @@ def mutate_partition(data, day, edit):
             writer = csv.DictWriter(f, fieldnames=fields)
             writer.writeheader()
             writer.writerows(rows)
-        rec.update(sha256=digest(path), row_count=len(rows))
+        rec.update(sha256=digest(path), row_count=len(rows), fetched_count=len(rows), filtered_out_count=0, filter_reasons={})
         write_json(manifest_path, manifest)
         yield
     finally:
@@ -287,6 +288,7 @@ def test_resume_conflict_preserves_snapshot(tmp_path, monkeypatch):
             pass
 
     monkeypatch.setattr(exp, "verify_demo_environment", lambda *a, **kw: {"symbol": exp.EXPECTED_SYMBOL})
+    monkeypatch.setattr(exp, "_verify_export_authorities", lambda *a: (set(), {}))
     folder = tmp_path / "ticks"
     folder.mkdir()
     manifest = folder / "manifest.json"
