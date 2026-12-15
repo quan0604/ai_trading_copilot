@@ -1,3 +1,12 @@
+# [R1-DATA-RECOVERY-001] 2026-12-15 — P02 data recovery decision package
+
+Tổng hợp blocker P02 và dependency; so sánh khôi phục qua OANDA, nguồn miễn phí thay thế, exploratory riêng và chương trình prospective; soạn yêu cầu broker tiếng Anh và checklist PO_ACTION_REQUIRED cho MT5 Windows. Đề xuất GO/NO-GO, giữ trạng thái `DECISION_REQUIRED`. Chỉ lập hồ sơ quyết định; không gửi yêu cầu, lấy/mua dữ liệu, đổi preregistration, cấp M1 hoặc mở DEV/HOLDOUT.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/reviews/R1-DATA-RECOVERY-001_DECISION_PACKAGE.md` | Mới | `38e35b69149e3d39677bac89432953c77d640923332c79c291287ce301c38dd0` |
+| `CHANGELOG.md` | `aeab5d187b67e04b394c6644d1214ab4fd48dd289267985438c1a7b6c6018608` | Xem commit |
+
 # CHANGELOG — AI Trading Copilot
 
 ## [R1-COST-001] 2026-12-15 — Historical Cost & Contract Authority
