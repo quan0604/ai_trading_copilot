@@ -1,0 +1,84 @@
+{
+  "task_id": "R1-CAL-001",
+  "authorization": "R1-DO-026",
+  "phase": "P02",
+  "priority": "P0",
+  "status": "DRAFT/BLOCKED",
+  "authority_status": "BLOCKED_DATA_AUTHORITY",
+  "period_utc": {
+    "start_inclusive": "2025-01-01T00:00:00Z",
+    "end_exclusive": "2026-01-01T00:00:00Z"
+  },
+  "source": null,
+  "point_in_time_verified": false,
+  "pit_method": null,
+  "known_at_utc": null,
+  "calendar_csv": null,
+  "calendar_sha256": null,
+  "verified_no_event_days": [],
+  "coverage_inventory": "R1_CALENDAR_COVERAGE_INVENTORY.json",
+  "coverage_inventory_sha256": "a1dbdf9f9070b1dd7ba00c5eb677d18d30f85016c1e0072b0f3a90cf41ed888f",
+  "coverage_summary": {
+    "expected_days": 365,
+    "assessed_days": 0,
+    "not_assessed_days": 365,
+    "verified_no_event_days": 0,
+    "status": "NOT_ASSESSED"
+  },
+  "cutoff_rules": {
+    "H1": "At London Open, exclude if a USD HIGH event is known then and scheduled within [LO, LO+W]; baseline W=3h, grid max W=4h.",
+    "H2": "Check signal close and entry against USD HIGH events in closed +/-30m windows."
+  },
+  "blockers": [
+    "No free source verified to provide both complete 2025 USD HIGH event taxonomy and contemporaneous schedule snapshots/change history.",
+    "No authentic known_at_utc evidence; do not infer it from event time, export time, or data-value revisions.",
+    "No day-level coverage evidence; cannot distinguish no-event days from missing calendar data."
+  ],
+  "source_assessment": [
+    {
+      "name": "MetaQuotes MQL5 Economic Calendar",
+      "url": "https://www.mql5.com/en/docs/constants/structures/mqlcalendar",
+      "assessment": "DRAFT_CANDIDATE",
+      "free_access": "Included with MT5 terminal",
+      "taxonomy": "NONE/LOW/MODERATE/HIGH",
+      "identity": "MqlCalendarEvent.id and MqlCalendarValue.id (occurrence/value); revision field refers to released indicator revision",
+      "timestamp": "Trade-server timezone; UTC conversion requires separately verified historic mapping",
+      "known_at": "Not available from historical state; MQL5 change API exposes current changes but no change history/time semantics sufficient for PIT"
+    },
+    {
+      "name": "Forex Factory third-party free history export",
+      "url": "https://www.forexfactory.com/thread/549773-plot-news-downloader-version-400",
+      "assessment": "DRAFT_CANDIDATE",
+      "free_access": "Public post describes free archive/export",
+      "taxonomy": "Impact labels",
+      "identity": "FF event ID and group ID described",
+      "timestamp": "UTC export described",
+      "revisions": "Actual/forecast/previous and revised indicator values described",
+      "known_at": "No per-occurrence schedule snapshot or schedule-change timestamp evidence found"
+    },
+    {
+      "name": "BLS 2025 release schedule",
+      "url": "https://www.bls.gov/schedule/2025/",
+      "assessment": "SUPPLEMENT_ONLY",
+      "timestamp": "Eastern Time; page reports last modified 2025-10-10",
+      "limitations": "Official but partial agency scope; no USD impact taxonomy or event IDs; no cutoff snapshot history."
+    },
+    {
+      "name": "BEA 2025 news release schedule",
+      "url": "https://www.bea.gov/sites/default/files/2024-09/2025-News-Release-Schedule.pdf",
+      "assessment": "SUPPLEMENT_ONLY",
+      "limitations": "Official but partial agency scope; no USD impact taxonomy, occurrence identity, or PIT change history."
+    },
+    {
+      "name": "FRED release dates / ALFRED vintages",
+      "url": "https://fred.stlouisfed.org/docs/api/fred/releases_dates.html",
+      "assessment": "SUPPLEMENT_ONLY",
+      "limitations": "Release dates and data vintages do not constitute a complete timed high-impact schedule or known-at event snapshots."
+    }
+  ],
+  "po_action_required": true,
+  "po_artifacts": [
+    "If terminal export is needed: CSV, Journal summary, MT5 build, observed server timezone/offset, CSV SHA-256 (draft coverage/timestamp check only).",
+    "For PIT: timestamped archived snapshots/change log captured before applicable H1/H2 cutoffs, with event identities, old/new scheduled time, timezone evidence, taxonomy mapping, daily completeness and hashes."
+  ]
+}

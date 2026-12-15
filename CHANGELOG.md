@@ -1,5 +1,17 @@
 # CHANGELOG — AI Trading Copilot
 
+## [R1-CAL-001] 2026-12-15 — Historical Economic Calendar Authority
+
+Đánh giá nguồn lịch USD miễn phí và PIT theo R1-DO-026. Không có nguồn được xác minh đủ điều kiện; không thu thập CSV và không gán `known_at_utc`. Bàn giao `BLOCKED_DATA_AUTHORITY`, inventory 365 ngày chưa đánh giá, static review exporter/validator, PO_ACTION_REQUIRED và bằng chứng kiểm tra offline.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/reviews/R1-CAL-001_AUTHORITY_REPORT.md` | Mới | `ae2e358b2427d2a8e74dac4c1605c36835c0a8cb243f8d8f2f8743d54b940998` |
+| `docs/reviews/R1_CALENDAR_AUTHORITY.json` | Mới | `e2d04317d59ed940209e4332d6872fa4e860471aae648c5d66b5f6780e6df1bf` |
+| `docs/reviews/R1_CALENDAR_COVERAGE_INVENTORY.json` | Mới | `a1dbdf9f9070b1dd7ba00c5eb677d18d30f85016c1e0072b0f3a90cf41ed888f` |
+| `docs/reviews/R1_CALENDAR_TEST_EVIDENCE.json` | Mới | `130894b1494eda93eeb6659f510cc606f7fb52d9cb1ab67ca8488e61b294ee58` |
+| `CHANGELOG.md` | `1c087405dbe980e86ea2cbea2502de97d0a5bdc2` | Xem commit |
+
 ## [R1-DATA-003] 2026-12-15 — Probe lịch sử broker P02
 
 Ghi nhận nghiệm thu tooling offline theo R1-DO-025. Bổ sung probe chỉ đọc, bằng chứng tổng hợp và manifest chưa xuất. Dừng ở BLOCKED_DATA_AUTHORITY do thiếu bằng chứng độ phủ, timestamp và authority hợp lệ.

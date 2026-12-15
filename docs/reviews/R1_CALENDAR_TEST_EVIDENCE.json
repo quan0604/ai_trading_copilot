@@ -1,0 +1,22 @@
+{
+  "task_id": "R1-CAL-001",
+  "environment": "Codex Cloud Linux",
+  "repository_head_at_test": "b25ab6e8d175f646a713886698b34970dcd805c5",
+  "commands": [
+    {
+      "command": "pytest -q tests/test_r1_data_export.py",
+      "result": "BLOCKED",
+      "exit_code": 127,
+      "evidence": "/bin/bash: pytest: command not found"
+    },
+    {
+      "command": "python -m pytest -q tests/test_r1_data_export.py",
+      "result": "BLOCKED",
+      "exit_code": 1,
+      "evidence": "Python 3.12.14: No module named pytest"
+    }
+  ],
+  "dependency_installation": "Not performed.",
+  "offline_tests_passed": null,
+  "scope": "Requested related offline test suite could not start because pytest is unavailable in the environment. No DEV/HOLDOUT or MT5 runtime was run."
+}
