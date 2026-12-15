@@ -2,6 +2,18 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R3] 2026-12-15 — Data Integrity Remediation (`R3-F01`..`R3-F06`)
+
+Base `8929014d54865dfa56d84dc37bd279b9c1dfe66e`. Bổ sung kiểm tra M1 completeness thực tế (`R3-F01`), kiểm tra toàn bộ D1/M15 warm-up và `prevClose` theo `session_authority` (`R3-F02`), chặn missing `known_at_utc` trên USD calendar rows / yêu cầu `no_event_evidence_sha256` / phủ đủ 365 ngày (`R3-F03`), đối chiếu `sha256_file` với `evidence_path` và kiểm tra file quyết định DO cho M1 (`R3-F04`), fail closed với `DST_FOLD_AMBIGUOUS` trong MQL5 (`R3-F05`), ràng buộc `requested_start_utc/end_utc`, `authority_refs` và `readiness_scope` phân biệt synthetic vs broker readiness (`R3-F06`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `52 passed in 90.73s`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | `d13f77404b4e2fb0dedd2c3faab8dff678f95d817fdeada17fe2c1a08fbcadd3` | `33bee20ce0d5d8d01787c8ea80667309cd6a92b5e090e9d04ba0577789584e00` |
+| `tools/mql5/R1_ExportEconomicCalendar.mq5` | `bb2f518a6548acd374c2646d557204c9e06f3a799b278c7c04d49a73e539e68b` | `a09b9128521230840ccf8d5ff4b62b730e05758a457e54d32d7b045d401ed98c` |
+| `tests/test_r1_data_export.py` | `84cdfc87416c8a9b4b167ce98509eff1f7196de765d61d6cddfd3791b73e755c` | `94f72706db50199e23dae38cbcf5af839b2ac17e1c8a0e2c71b0e4c261accc28` |
+| `docs/reviews/R1-DATA-002-R3_REMEDIATION_REPORT.md` | Mới | Xem báo cáo |
+| `CHANGELOG.md` | `feade44dd366de844f44e0bbd881cde97af832eae63ee6196965dfe94093f0fd` | Xem commit |
+
 ## [R1-DATA-002-R2] 2026-12-15 — Critical Data Remediation (`R2-F01`..`R2-F08`)
 
 Base `3f7932a2ac9205ac490d0059dc834afb8b9ac519`. Sửa tận gốc Python MT5 UTC semantics (`R2-F01`), thay ngưỡng 245 ngày và positive control 15 rows/ngày bằng kiểm tra phiên/closed bars/execution windows/`prevClose`/Wilder ATR seeds (`R2-F02`), siết Calendar PIT chống hồi tố/no-event count trơ/Boolean-only (`R2-F03`), yêu cầu cost/spec thực + provenance + hash + effective period + M1 DO auth (`R2-F04`), kiểm tra metadata identity + session authority + partition bounds/mode/overlap/extra (`R2-F05`), khóa `XAUUSD.sml` + guard `ACCOUNT_COMPANY`/`ACCOUNT_CURRENCY` + DST ambiguity trong MQL5 (`R2-F06`), sửa CLI exit status `EMPTY_UNVERIFIED` và `--session-authority-json` (`R2-F07`), thêm `dataset_id`/`tz_mapping_hash`/`authority_refs` bất biến khi resume (`R2-F08`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `46 passed in 43.41s`.
