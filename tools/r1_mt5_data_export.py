@@ -18,7 +18,7 @@ import os
 import shutil
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Iterable, Protocol
 
 UTC = dt.timezone.utc
@@ -54,6 +54,32 @@ class InsufficientDiskSpaceError(RuntimeError):
 
 class ManifestIdentityError(RuntimeError):
     """Raised when resuming an export with conflicting manifest identity or bounds."""
+
+
+def validate_safe_relative_path(rel_path: str, base_dir: Path) -> Path:
+    """Validate that rel_path is a safe relative path strictly inside base_dir."""
+    if not isinstance(rel_path, str) or not rel_path or not rel_path.strip():
+        raise ValueError("Relative path must be a non-empty string")
+    if rel_path.startswith(("/", "\\")):
+        raise ValueError(f"Absolute or rooted relative_path is forbidden: {rel_path!r}")
+    if (
+        Path(rel_path).is_absolute()
+        or PurePosixPath(rel_path).is_absolute()
+        or PureWindowsPath(rel_path).is_absolute()
+    ):
+        raise ValueError(f"Absolute relative_path is forbidden: {rel_path!r}")
+    norm_parts = rel_path.replace("\\", "/").split("/")
+    if ".." in norm_parts:
+        raise ValueError(f"Path traversal '..' is forbidden in relative_path: {rel_path!r}")
+    base_resolved = base_dir.resolve()
+    target = (base_resolved / rel_path).resolve()
+    try:
+        target.relative_to(base_resolved)
+    except ValueError as exc:
+        raise ValueError(f"relative_path escapes base_dir: {rel_path!r}") from exc
+    if target == base_resolved:
+        raise ValueError(f"relative_path must point to a file inside base_dir: {rel_path!r}")
+    return target
 
 
 class MT5Client(Protocol):
@@ -392,7 +418,7 @@ def export_partition(
             )
         rel = existing.get("relative_path")
         if rel:
-            existing_path = out_dir / rel
+            existing_path = validate_safe_relative_path(rel, out_dir)
             if existing_path.exists() and sha256_file(existing_path) == existing.get("sha256"):
                 if logger:
                     logger.info("Skipping already VERIFIED partition %s", partition_id)

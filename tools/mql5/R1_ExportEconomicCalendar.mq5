@@ -90,6 +90,21 @@ string FormatIsoUtc(const datetime ts)
                        dt.year, dt.mon, dt.day, dt.hour, dt.min, dt.sec);
 }
 
+int ServerOffsetHours(const datetime srv_ts, const datetime utc_ts)
+{
+   return (int)((srv_ts - utc_ts) / 3600);
+}
+
+string FormatIsoServer(const datetime ts, const int offset_h)
+{
+   MqlDateTime dt;
+   TimeToStruct(ts, dt);
+   string sign = (offset_h >= 0) ? "+" : "-";
+   int abs_h = (offset_h >= 0) ? offset_h : -offset_h;
+   return StringFormat("%04d-%02d-%02dT%02d:%02d:%02d%s%02d:00",
+                       dt.year, dt.mon, dt.day, dt.hour, dt.min, dt.sec, sign, abs_h);
+}
+
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
@@ -120,44 +135,80 @@ void OnStart()
       return;
    }
 
-   FileWrite(handle,
+   uint header_bytes = FileWrite(handle,
              "event_id", "occurrence_id", "event_name", "currency", "importance",
-             "raw_ts_server", "raw_iso_server", "utc_ts", "utc_iso",
+             "raw_ts_server", "raw_iso_server", "utc_ts", "utc_iso", "server_offset_h",
              "time_mode", "provenance", "export_utc_iso");
+   if(header_bytes == 0)
+   {
+      PrintFormat("INCOMPLETE: FileWrite header failed for %s: err=%d", InpOutputFile, GetLastError());
+      FileClose(handle);
+      FileDelete(InpOutputFile, FILE_COMMON);
+      return;
+   }
 
    string export_iso = FormatIsoUtc(TimeGMT());
    int written = 0;
+   int filtered_currency = 0;
+   int event_lookup_errors = 0;
+   int country_lookup_errors = 0;
+   int write_errors = 0;
 
    for(int i = 0; i < total; i++)
    {
       MqlCalendarEvent ev;
       if(!CalendarEventById(values[i].event_id, ev))
+      {
+         event_lookup_errors++;
          continue;
+      }
       MqlCalendarCountry country;
       if(!CalendarCountryById(ev.country_id, country))
+      {
+         country_lookup_errors++;
          continue;
+      }
       if(InpCurrency != "" && country.currency != InpCurrency)
+      {
+         filtered_currency++;
          continue;
+      }
 
       datetime srv_ts = values[i].time;
       datetime utc_ts = ServerToUtc(srv_ts);
-      FileWrite(handle,
+      int offset_h = ServerOffsetHours(srv_ts, utc_ts);
+      uint bytes_written = FileWrite(handle,
                 (long)values[i].event_id,
                 (long)values[i].id,
                 CsvEscape(ev.name),
                 country.currency,
                 ImportanceToString(ev.importance),
                 (long)srv_ts,
-                FormatIsoUtc(srv_ts),
+                FormatIsoServer(srv_ts, offset_h),
                 (long)utc_ts,
                 FormatIsoUtc(utc_ts),
+                offset_h,
                 TimeModeToString(ev.time_mode),
                 "MQL5_CalendarValueHistory_OANDA_Global-Demo-1",
                 export_iso);
+      if(bytes_written == 0)
+      {
+         write_errors++;
+         continue;
+      }
       written++;
    }
 
    FileClose(handle);
+   int accounted = written + filtered_currency + event_lookup_errors + country_lookup_errors + write_errors;
+   PrintFormat("Calendar summary: total=%d written=%d filtered_currency=%d event_lookup_errors=%d country_lookup_errors=%d write_errors=%d accounted=%d",
+               total, written, filtered_currency, event_lookup_errors, country_lookup_errors, write_errors, accounted);
+   if(event_lookup_errors > 0 || country_lookup_errors > 0 || write_errors > 0 || accounted != total)
+   {
+      PrintFormat("INCOMPLETE: calendar export had errors or count mismatch (total=%d accounted=%d)", total, accounted);
+      FileDelete(InpOutputFile, FILE_COMMON);
+      return;
+   }
    PrintFormat("Exported %d %s calendar occurrences to Common\\Files\\%s",
                written, InpCurrency, InpOutputFile);
 }

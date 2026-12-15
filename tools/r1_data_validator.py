@@ -31,6 +31,7 @@ from r1_mt5_data_export import (
     server_epoch_ms_to_utc_ms,
     sha256_file,
     utc_ms_to_server_epoch_ms,
+    validate_safe_relative_path,
 )
 
 UTC = dt.timezone.utc
@@ -354,7 +355,12 @@ def validate_dataset(
             report.manifest_ok = False
             report.manifest_errors.append(f"Partition {part_id} missing relative_path")
             continue
-        fpath = data_dir / rel
+        try:
+            fpath = validate_safe_relative_path(rel, data_dir)
+        except ValueError as exc:
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} unsafe relative_path: {exc}")
+            continue
         if not fpath.exists():
             report.manifest_ok = False
             report.manifest_errors.append(f"Partition {part_id} missing file {fpath}")

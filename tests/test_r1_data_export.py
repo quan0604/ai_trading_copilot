@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import gzip
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -1191,3 +1192,88 @@ def test_f15_resume_identity_conflict_does_not_mutate_manifest(tmp_path: Path):
             compress=False,
         )
     assert manifest_path.read_bytes() == tampered_bytes
+
+
+def test_f16_and_plan_f01_f02_f04_hygiene(tmp_path: Path):
+    repo_root = Path(__file__).resolve().parents[1]
+
+    # 1. Static checks on tools/mql5/R1_ExportEconomicCalendar.mq5 (F16, PLAN-F01, PLAN-F02)
+    mq5_path = repo_root / "tools" / "mql5" / "R1_ExportEconomicCalendar.mq5"
+    mq5_text = mq5_path.read_text(encoding="utf-8")
+
+    # raw_iso_server must NOT use FormatIsoUtc(srv_ts) (no 'Z' on server wall time)
+    assert "FormatIsoUtc(srv_ts)" not in mq5_text
+    assert "ServerOffsetHours(" in mq5_text
+    assert "FormatIsoServer(" in mq5_text
+    assert "FormatIsoServer(srv_ts" in mq5_text
+    assert '"server_offset_h"' in mq5_text
+
+    # Error & filter counters + FileWrite return check + reconciliation + INCOMPLETE guard
+    for token in (
+        "event_lookup_errors",
+        "country_lookup_errors",
+        "filtered_currency",
+        "write_errors",
+        "INCOMPLETE",
+    ):
+        assert token in mq5_text
+
+    assert "FileWrite(handle," in mq5_text
+    assert "== 0" in mq5_text or "<= 0" in mq5_text
+    assert "written + filtered_currency + event_lookup_errors + country_lookup_errors + write_errors" in mq5_text
+
+    # 2. .gitignore checks (PLAN-F04)
+    res_gz = subprocess.run(
+        ["git", "check-ignore", "-q", "example.csv.gz"],
+        cwd=repo_root,
+        check=False,
+    )
+    assert res_gz.returncode == 0
+
+    for fixture_rel in ("tests/fixtures/sample.csv", "tests/fixtures/sample.csv.gz"):
+        res_fix = subprocess.run(
+            ["git", "check-ignore", "-q", fixture_rel],
+            cwd=repo_root,
+            check=False,
+        )
+        assert res_fix.returncode != 0
+
+    # 3. Path traversal / safety checks (PLAN-F04)
+    base_dir = tmp_path / "base"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    for bad_rel in (
+        "",
+        "../escape.csv",
+        "ticks/../../escape.csv",
+        "/abs/path.csv",
+        "C:/abs/path.csv",
+        "C:\\abs\\path.csv",
+    ):
+        with pytest.raises(ValueError):
+            exp.validate_safe_relative_path(bad_rel, base_dir)
+
+    safe_p = exp.validate_safe_relative_path("ticks/2025-01-02.csv.gz", base_dir)
+    assert safe_p == (base_dir.resolve() / "ticks" / "2025-01-02.csv.gz")
+
+    # Validator rejects manifest relative_path with '..' traversal
+    part_dir = tmp_path / "trav" / "ticks"
+    part_dir.mkdir(parents=True, exist_ok=True)
+    escape_csv = tmp_path / "escape.csv"
+    escape_csv.write_text("seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags\n", encoding="utf-8")
+    trav_manifest = {
+        "metadata": {"timestamp_basis": exp.TIMESTAMP_BASIS},
+        "partitions": {
+            "2025-01-02": {
+                "status": "VERIFIED",
+                "relative_path": "../../escape.csv",
+                "sha256": exp.sha256_file(escape_csv),
+                "start_utc": "2025-01-02T00:00:00Z",
+                "end_utc": "2025-01-03T00:00:00Z",
+                "row_count": 0,
+            }
+        },
+    }
+    (part_dir / "manifest.json").write_text(json.dumps(trav_manifest), encoding="utf-8")
+    rep_trav = val.validate_dataset(tmp_path / "trav", "ticks")
+    assert rep_trav.manifest_ok is False
+    assert any("2025-01-02" in err for err in rep_trav.manifest_errors)

@@ -18,11 +18,13 @@ reports/**
 !reports/summary/
 !reports/summary/**
 *.csv
+*.csv.gz
 *.xlsx
 *.xls
 *.htm
 # Fixture ẩn danh trong tests/fixtures được phép
 !tests/fixtures/**/*.csv
+!tests/fixtures/**/*.csv.gz
 !tests/fixtures/**/*.xlsx
 
 # --- Log và file xuất từ MT5 / TradingView ---
