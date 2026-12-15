@@ -123,6 +123,95 @@ def _row_timestamp_valid(row: dict[str, str], mode: str, utc_ms: int) -> bool:
     return raw_ms == utc_ms and offset_h == 0
 
 
+def _expected_d1_m15_buckets(d1_day: dt.date, rollover_utc_hour: int = 22) -> set[int]:
+    """Return exact expected 15-min UTC buckets for a 17:00 America/New_York D1 session."""
+    prev_day = d1_day - dt.timedelta(days=1)
+    ny_start = dt.datetime.combine(prev_day, dt.time(17, 0), tzinfo=NY_TZ).astimezone(UTC)
+    ny_end = dt.datetime.combine(d1_day, dt.time(17, 0), tzinfo=NY_TZ).astimezone(UTC)
+    warmup_floor = dt.datetime.combine(WARMUP_START_DATE, dt.time(0, 0), tzinfo=UTC)
+    if ny_start < warmup_floor:
+        ny_start = warmup_floor
+    if d1_day.weekday() == 0:
+        mon_floor = dt.datetime.combine(d1_day, dt.time(0, 0), tzinfo=UTC)
+        if ny_start < mon_floor:
+            ny_start = mon_floor
+    buckets: set[int] = set()
+    cur = ny_start
+    while cur < ny_end:
+        if cur.hour != rollover_utc_hour:
+            buckets.add(datetime_to_utc_ms(cur) // 900_000)
+        cur += dt.timedelta(minutes=15)
+    return buckets
+
+
+def _verify_broker_probe_evidence(
+    broker_probe_evidence: Any,
+    *,
+    trusted_authority_root: Path | None,
+    data_dir: Path,
+    manifest_path: Path,
+    partitions: dict[str, Any],
+    mode: str,
+) -> tuple[bool, list[str]]:
+    if trusted_authority_root is None or not isinstance(broker_probe_evidence, dict):
+        return False, []
+    try:
+        trusted_authority_root.resolve().relative_to(data_dir.resolve())
+        return False, ["trusted_authority_root must be outside data_dir"]
+    except ValueError:
+        pass
+    probe_errs = _verify_evidence_file_hash(
+        broker_probe_evidence,
+        sha_keys=("sha256",),
+        path_key="probe_path",
+        name="broker_probe_evidence",
+        base_dir=trusted_authority_root,
+    )
+    if probe_errs:
+        return False, probe_errs
+    probe_data, p_errs = _load_json_evidence(
+        broker_probe_evidence["probe_path"], trusted_authority_root, "broker_probe_evidence"
+    )
+    if p_errs or probe_data is None:
+        return False, p_errs
+    errs: list[str] = []
+    checks = (
+        ("account_trade_mode", 0),
+        ("server", EXPECTED_SERVER),
+        ("company", EXPECTED_COMPANY),
+        ("currency", EXPECTED_CURRENCY),
+        ("symbol", EXPECTED_SYMBOL),
+        ("dataset_id", DATASET_ID),
+        ("mode", mode),
+    )
+    for k, exp_v in checks:
+        if probe_data.get(k) != exp_v:
+            errs.append(f"broker_probe_evidence {k}={probe_data.get(k)!r} != {exp_v!r}")
+    acq_s = probe_data.get("acquisition_start_utc")
+    acq_e = probe_data.get("acquisition_end_utc")
+    if not isinstance(acq_s, str) or not isinstance(acq_e, str):
+        errs.append("broker_probe_evidence missing acquisition_start_utc / acquisition_end_utc")
+    else:
+        try:
+            if parse_utc_iso(acq_s) > dt.datetime.combine(WARMUP_START_DATE, dt.time(0, 0), tzinfo=UTC) or parse_utc_iso(acq_e) < DEV_END:
+                errs.append("broker_probe_evidence acquisition window does not cover [2024-07-01Z, 2026-01-01Z)")
+        except ValueError:
+            errs.append("broker_probe_evidence invalid acquisition_start_utc / acquisition_end_utc")
+    actual_manifest_sha = sha256_file(manifest_path)
+    if probe_data.get("manifest_sha256") != actual_manifest_sha:
+        errs.append("broker_probe_evidence manifest_sha256 mismatch")
+    part_hashes = probe_data.get("partition_hashes")
+    if not isinstance(part_hashes, dict):
+        errs.append("broker_probe_evidence missing partition_hashes dict")
+    else:
+        for pid, prec in partitions.items():
+            if prec.get("status") == "VERIFIED":
+                if part_hashes.get(pid) != prec.get("sha256"):
+                    errs.append(f"broker_probe_evidence partition_hashes mismatch for {pid}")
+                    break
+    return len(errs) == 0, errs
+
+
 def london_open_utc_hour(day: dt.date) -> int:
     """Return London Open UTC hour (7 in BST, 8 in GMT) for a given UTC date."""
     noon_london = dt.datetime.combine(day, dt.time(12, 0), tzinfo=LONDON_TZ)
@@ -445,9 +534,14 @@ def _verify_cost_authority(
                         do_obj.get("m1_fallback_authorized") is not True
                         or do_obj.get("symbol") != EXPECTED_SYMBOL
                         or do_obj.get("decision_id") != auth_ref
+                        or do_obj.get("authorized_by") != "DECISION_OWNER"
+                        or do_obj.get("status") != "APPROVED"
+                        or (do_obj.get("dataset_id") != DATASET_ID and do_obj.get("scope") != DATASET_ID)
                     ):
                         m1_spread_ok = False
-                        errs.append("cost_authority do_decision_path does not authorize M1 fallback for XAUUSD.sml")
+                        errs.append(
+                            "cost_authority do_decision_path missing DECISION_OWNER APPROVED M1 authorization for XAUUSD.sml"
+                        )
                 except (json.JSONDecodeError, AttributeError):
                     m1_spread_ok = False
                     errs.append("cost_authority do_decision_path must be valid JSON decision artifact")
@@ -880,18 +974,17 @@ def validate_dataset(
                 f"Partition {part_id} row_count mismatch: manifest={rec.get('row_count')} actual={part_rows}"
             )
 
-    # Require >= 101 complete D1 days (verified by NY 17:00 session boundaries: open + close + >=20 NY hours)
+    # Require >= 101 complete D1 days (every expected NY 17:00 session M15 bucket present, no hour-count heuristic)
     # and >= 201 M15 bars, with real prevClose from latest expected warm-up trading day & Wilder ATR seeds.
-    complete_d1_set = {
-        d1_day
-        for d1_day, ny_hrs in warmup_d1_ny_hours.items()
-        if 16 in ny_hrs
-        and (
-            (d1_day.weekday() == 0 and (18 in ny_hrs or 19 in ny_hrs or 20 in ny_hrs) and len(ny_hrs) >= 19)
-            or (d1_day.weekday() != 0 and (18 in ny_hrs or 19 in ny_hrs) and len(ny_hrs) >= 20)
-        )
-        and d1_day in warmup_d1_ohlc
-    }
+    rollover_h = int((session_authority or {}).get("rollover_utc_hour", 22))
+    complete_d1_set: set[dt.date] = set()
+    for d1_day in warmup_d1_ohlc:
+        exp_m15 = _expected_d1_m15_buckets(d1_day, rollover_utc_hour=rollover_h)
+        if not exp_m15 or not (exp_m15 <= warmup_d1_m15.get(d1_day, set())):
+            continue
+        if mode == "m1" and any(len(warmup_m15_m1_counts.get(b, ())) != 15 for b in exp_m15):
+            continue
+        complete_d1_set.add(d1_day)
     complete_d1_days = sorted(complete_d1_set)
     complete_d1_bars = [tuple(warmup_d1_ohlc[d]) for d in complete_d1_days]  # type: ignore[misc]
 
@@ -1035,9 +1128,20 @@ def validate_dataset(
                             )
                         else:
                             try:
-                                if parse_utc_iso(row_known_at) > c_dt:
+                                known_dt = parse_utc_iso(row_known_at)
+                                lo_h = london_open_utc_hour(c_dt.date())
+                                lo_dt = dt.datetime.combine(c_dt.date(), dt.time(lo_h, 0), tzinfo=UTC)
+                                h1_end_dt = lo_dt + dt.timedelta(hours=3)
+                                h2_win_start = dt.datetime.combine(c_dt.date(), dt.time(6, 30), tzinfo=UTC)
+                                h2_win_end = dt.datetime.combine(c_dt.date(), dt.time(17, 30), tzinfo=UTC)
+                                decision_cutoff = c_dt
+                                if lo_dt <= c_dt < h1_end_dt:
+                                    decision_cutoff = min(decision_cutoff, lo_dt)
+                                if h2_win_start <= c_dt < h2_win_end:
+                                    decision_cutoff = min(decision_cutoff, c_dt - dt.timedelta(minutes=30))
+                                if known_dt > decision_cutoff:
                                     row_pit_errors.append(
-                                        f"Retrospective calendar row known_at_utc={row_known_at} > {utc_iso}"
+                                        f"Decision window PIT violation: known_at_utc={row_known_at} > cutoff={decision_cutoff.isoformat().replace('+00:00', 'Z')} for {utc_iso}"
                                     )
                             except ValueError:
                                 row_pit_errors.append(f"Invalid calendar row known_at_utc={row_known_at!r}")
@@ -1096,31 +1200,16 @@ def validate_dataset(
         and report.session_authority_ok
         and (mode != "m1" or report.m1_spread_ok)
     )
-    broker_provenance_verified = False
-    if (
-        validation_mode == "broker"
-        and trusted_authority_root is not None
-        and isinstance(broker_probe_evidence, dict)
-    ):
-        probe_errs = _verify_evidence_file_hash(
-            broker_probe_evidence,
-            sha_keys=("sha256",),
-            path_key="probe_path",
-            name="broker_probe_evidence",
-            base_dir=trusted_authority_root,
-        )
-        if not probe_errs:
-            probe_data, p_errs = _load_json_evidence(
-                broker_probe_evidence["probe_path"], trusted_authority_root, "broker_probe_evidence"
-            )
-            if (
-                not p_errs
-                and probe_data is not None
-                and probe_data.get("account_trade_mode") == 0
-                and probe_data.get("server") == EXPECTED_SERVER
-                and probe_data.get("company") == EXPECTED_COMPANY
-            ):
-                broker_provenance_verified = True
+    broker_provenance_verified, probe_errs = _verify_broker_probe_evidence(
+        broker_probe_evidence,
+        trusted_authority_root=trusted_authority_root,
+        data_dir=data_dir,
+        manifest_path=manifest_path,
+        partitions=partitions,
+        mode=mode,
+    )
+    if validation_mode == "broker" and probe_errs:
+        report.authority_errors.extend(probe_errs)
 
     if data_ready:
         if validation_mode == "synthetic":
@@ -1151,6 +1240,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--session-authority-json", default=None)
     p.add_argument("--cost-authority-json", default=None)
     p.add_argument("--symbol-spec-authority-json", default=None)
+    p.add_argument("--trusted-authority-root", default=None)
+    p.add_argument("--broker-probe-json", default=None)
+    p.add_argument("--validation-mode", choices=("broker", "synthetic"), default="broker")
     p.add_argument("--out-json", default=None)
     args = p.parse_args(argv)
 
@@ -1170,6 +1262,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.symbol_spec_authority_json:
         spec_auth = json.loads(Path(args.symbol_spec_authority_json).read_text(encoding="utf-8"))
 
+    broker_probe: dict[str, Any] | None = None
+    if args.broker_probe_json:
+        broker_probe = json.loads(Path(args.broker_probe_json).read_text(encoding="utf-8"))
+
     rep = validate_dataset(
         Path(args.data_dir),
         args.mode,
@@ -1178,12 +1274,17 @@ def main(argv: list[str] | None = None) -> int:
         session_authority=sess_auth,
         cost_authority=cost_auth,
         symbol_spec_authority=spec_auth,
+        trusted_authority_root=Path(args.trusted_authority_root) if args.trusted_authority_root else None,
+        broker_probe_evidence=broker_probe,
+        validation_mode=args.validation_mode,
     )
     payload = json.dumps(rep.__dict__, indent=2, sort_keys=True)
     if args.out_json:
         Path(args.out_json).write_text(payload, encoding="utf-8")
     else:
         print(payload)
+    if args.validation_mode == "synthetic":
+        return 0 if rep.verdict.startswith("SYNTHETIC_VALIDATED") else 1
     return 0 if rep.verdict.startswith("DATA_READY") else 1
 
 

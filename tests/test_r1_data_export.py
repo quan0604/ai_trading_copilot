@@ -1043,7 +1043,17 @@ def _make_cost_authority(root: Path | None = None, *, trusted_root: Path | None 
     if trusted_root is not None:
         trusted_root.mkdir(parents=True, exist_ok=True)
         do_file = trusted_root / do_path
-        do_file.write_text(json.dumps({"decision_id": "R1-DO-M1-TEST", "m1_fallback_authorized": True, "symbol": exp.EXPECTED_SYMBOL}), encoding="utf-8")
+        do_file.write_text(
+            json.dumps({
+                "decision_id": "R1-DO-M1-TEST",
+                "authorized_by": "DECISION_OWNER",
+                "status": "APPROVED",
+                "dataset_id": exp.DATASET_ID,
+                "m1_fallback_authorized": True,
+                "symbol": exp.EXPECTED_SYMBOL,
+            }),
+            encoding="utf-8",
+        )
         do_sha = exp.sha256_file(do_file)
     cost: dict[str, Any] = {
         "period": "2025",
@@ -2025,3 +2035,214 @@ def test_r4_f05_requires_authority_refs_and_evidence_content_match(tmp_path: Pat
         base_dir=tmp_path,
     )
     assert ok_spec is False and any("content" in e.lower() or "mismatch" in e.lower() for e in errs_spec)
+
+
+def test_r5_f01_broker_probe_must_bind_dataset_manifest_sha_and_partition_hashes(tmp_path: Path):
+    # A broker probe with valid server/company/trade_mode=0 but WRONG manifest_sha256 or missing
+    # partition_hashes MUST NOT grant BROKER_EVIDENCE_VERIFIED or DATA_READY_REAL_TICKS!
+    data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / "ticks_ds", "ticks")
+    trusted_root = tmp_path / "trusted"
+    trusted_root.mkdir(parents=True, exist_ok=True)
+    probe_file = trusted_root / "broker_probe.json"
+    probe_file.write_text(
+        json.dumps({
+            "account_trade_mode": 0,
+            "server": exp.EXPECTED_SERVER,
+            "company": exp.EXPECTED_COMPANY,
+            "currency": exp.EXPECTED_CURRENCY,
+            "symbol": exp.EXPECTED_SYMBOL,
+            "dataset_id": exp.DATASET_ID,
+            "mode": "ticks",
+            "manifest_sha256": "0" * 64,  # WRONG manifest hash!
+        }),
+        encoding="utf-8",
+    )
+    rep = val.validate_dataset(
+        data_dir,
+        "ticks",
+        calendar_csv=cal_csv,
+        calendar_authority=_make_calendar_authority(cal_csv),
+        session_authority=_make_session_authority(data_dir),
+        cost_authority=_make_cost_authority(data_dir),
+        symbol_spec_authority=_make_symbol_spec_authority(data_dir),
+        trusted_authority_root=trusted_root,
+        broker_probe_evidence={"probe_path": "broker_probe.json", "sha256": exp.sha256_file(probe_file)},
+        validation_mode="broker",
+    )
+    assert rep.readiness_scope != "BROKER_EVIDENCE_VERIFIED"
+    assert rep.verdict != "DATA_READY_REAL_TICKS"
+
+
+def test_r5_f02_cli_supports_trusted_root_broker_probe_and_validation_mode(tmp_path: Path):
+    # Verify validator CLI accepts --validation-mode, --trusted-authority-root, --broker-probe-json
+    # and fails closed (exit code 1) when broker probe is missing.
+    rc = val.main([
+        "--data-dir", str(tmp_path),
+        "--mode", "ticks",
+        "--validation-mode", "broker",
+        "--trusted-authority-root", str(tmp_path),
+    ])
+    assert rc == 1
+
+
+def test_r5_f03_calendar_pit_enforces_h1_h2_decision_window_cutoffs(tmp_path: Path):
+    # Event at 09:00Z (inside H1 [08:00Z, 11:00Z) winter window) with known_at_utc = 08:30Z
+    # (<= 09:00Z event time, BUT > 08:00Z H1 LO decision cutoff!) MUST fail PIT!
+    cal_csv = tmp_path / "cal_h1_pit.csv"
+    lines = ["event_id,occurrence_id,event_name,currency,importance,utc_iso,known_at_utc\n"]
+    for i in range(365):
+        c_dt = dt.datetime(2025, 1, 1, 9, 0, tzinfo=UTC) + dt.timedelta(days=i)
+        # On 2025-01-15 (winter LO=08:00Z), set known_at=08:30Z (after LO!)
+        ka_dt = dt.datetime(2025, 1, 15, 8, 30, tzinfo=UTC) if c_dt.date() == dt.date(2025, 1, 15) else (c_dt - dt.timedelta(days=1))
+        lines.append(f"{i},{i},Evt,USD,HIGH,{c_dt.strftime('%Y-%m-%dT%H:%M:%SZ')},{ka_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
+    cal_csv.write_text("".join(lines), encoding="utf-8")
+
+    d = tmp_path / "ds"
+    (d / "ticks").mkdir(parents=True, exist_ok=True)
+    (d / "ticks" / "manifest.json").write_text(json.dumps({"metadata": {}, "partitions": {}}), encoding="utf-8")
+    rep = val.validate_dataset(
+        d,
+        "ticks",
+        calendar_csv=cal_csv,
+        calendar_authority=_make_calendar_authority(cal_csv),
+    )
+    assert rep.calendar_status == "BLOCKED_DATA_AUTHORITY"
+    assert any("decision window" in e.lower() or "2025-01-15" in e for e in rep.manifest_errors)
+
+
+def test_r5_f04_d1_completeness_rejects_sparse_hourly_ticks_missing_m15_bars(tmp_path: Path):
+    # A Tuesday D1 bar (2024-12-31) with 1 tick per hour for all 23 active hours (passes len(ny_hrs)>=20!)
+    # but missing 3 of every 4 M15 bars MUST fail exact session M15 completeness!
+    d = tmp_path / "d1_m15_gap"
+    part_dir = d / "ticks"
+    part_dir.mkdir(parents=True, exist_ok=True)
+    # Write 2024-12-30 (full M15) and 2024-12-31 (only :00 minute of each hour)
+    for day_str, mins_list in [("2024-12-30", [0, 15, 30, 45]), ("2024-12-31", [0])]:
+        day_d = dt.date.fromisoformat(day_str)
+        csv_path = part_dir / f"{day_str}.csv"
+        rows = ["seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags"]
+        seq = 0
+        for hr in range(24):
+            if hr == 22:
+                continue
+            for m in mins_list:
+                rows.append(_format_csv_row("ticks", seq, dt.datetime(day_d.year, day_d.month, day_d.day, hr, m, tzinfo=UTC)))
+                seq += 1
+        csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    manifest = {
+        "metadata": {
+            "dataset_id": exp.DATASET_ID,
+            "mode": "ticks",
+            "requested_start_utc": "2024-07-01T00:00:00Z",
+            "requested_end_utc": "2026-01-01T00:00:00Z",
+            "timestamp_basis": exp.TIMESTAMP_BASIS,
+            "timezone_authority": exp.TIMEZONE_AUTHORITY,
+            "tz_mapping_hash": exp.TZ_MAPPING_HASH,
+            "symbol_spec": {"symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER, "company": exp.EXPECTED_COMPANY, "currency": exp.EXPECTED_CURRENCY},
+            "authority_refs": {"session_sha256": "a" * 64, "calendar_sha256": "a" * 64, "cost_sha256": "a" * 64, "symbol_spec_sha256": "a" * 64},
+        },
+        "partitions": {
+            day_str: {
+                "mode": "ticks",
+                "status": "VERIFIED",
+                "relative_path": f"ticks/{day_str}.csv",
+                "sha256": exp.sha256_file(part_dir / f"{day_str}.csv"),
+                "start_utc": f"{day_str}T00:00:00Z",
+                "end_utc": f"{(dt.date.fromisoformat(day_str) + dt.timedelta(days=1)).isoformat()}T00:00:00Z",
+                "row_count": len(list((part_dir / f"{day_str}.csv").read_text(encoding="utf-8").splitlines())) - 1,
+            }
+            for day_str in ("2024-12-30", "2024-12-31")
+        },
+    }
+    (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    rep = val.validate_dataset(d, "ticks")
+    assert any("2024-12-31" in e for e in rep.coverage_errors)
+
+
+def test_r5_f05_m1_do_decision_requires_explicit_do_approval_fields(tmp_path: Path):
+    data_dir = tmp_path / "ds"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    trusted_root = tmp_path / "trusted"
+    trusted_root.mkdir(parents=True, exist_ok=True)
+    ev_file = data_dir / "cost_ev.json"
+    ev_file.write_text(json.dumps({"commission_usd": 0.0, "fee_usd": 0.0, "swap_long": -6.51, "swap_short": 2.98}), encoding="utf-8")
+    do_file = trusted_root / "do_m1.json"
+    # Missing authorized_by="DECISION_OWNER" and status="APPROVED"
+    do_file.write_text(json.dumps({"decision_id": "R1-DO-M1", "m1_fallback_authorized": True, "symbol": exp.EXPECTED_SYMBOL}), encoding="utf-8")
+    ok_m1, _, errs_m1 = val._verify_cost_authority(
+        {
+            "period": "2025",
+            "source": "OANDA_COST",
+            "evidence_path": "cost_ev.json",
+            "sha256": exp.sha256_file(ev_file),
+            "effective_from_utc": "2025-01-01T00:00:00Z",
+            "effective_to_utc": "2026-01-01T00:00:00Z",
+            "commission_usd": 0.0,
+            "fee_usd": 0.0,
+            "swap_long": -6.51,
+            "swap_short": 2.98,
+            "verified": True,
+            "m1_fallback_authorized": True,
+            "m1_authorization_ref": "R1-DO-M1",
+            "do_decision_path": "do_m1.json",
+            "do_decision_sha256": exp.sha256_file(do_file),
+            "hourly_spread_samples": {str(h): 30 for h in (*range(0, 22), 23)},
+        },
+        "m1",
+        base_dir=data_dir,
+        trusted_authority_root=trusted_root,
+    )
+    assert ok_m1 is False and any("DECISION_OWNER" in e or "APPROVED" in e for e in errs_m1)
+
+
+def test_r5_e2e_cli_synthetic_passes_and_broker_without_probe_fails_closed(tmp_path: Path):
+    data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / "e2e_ticks", "ticks")
+    trusted_root = tmp_path / "e2e_trusted"
+    trusted_root.mkdir(parents=True, exist_ok=True)
+    cal_auth_p = tmp_path / "cal_auth.json"
+    sess_auth_p = tmp_path / "sess_auth.json"
+    cost_auth_p = tmp_path / "cost_auth.json"
+    spec_auth_p = tmp_path / "spec_auth.json"
+    out_syn_p = tmp_path / "out_syn.json"
+    out_brk_p = tmp_path / "out_brk.json"
+
+    cal_auth_p.write_text(json.dumps(_make_calendar_authority(cal_csv)), encoding="utf-8")
+    sess_auth_p.write_text(json.dumps(_make_session_authority(data_dir)), encoding="utf-8")
+    cost_auth_p.write_text(json.dumps(_make_cost_authority(data_dir, trusted_root=trusted_root)), encoding="utf-8")
+    spec_auth_p.write_text(json.dumps(_make_symbol_spec_authority(data_dir)), encoding="utf-8")
+
+    # 1. End-to-end CLI in synthetic mode -> exit 0, SYNTHETIC_VALIDATED_TICKS
+    rc_syn = val.main([
+        "--data-dir", str(data_dir),
+        "--mode", "ticks",
+        "--calendar-csv", str(cal_csv),
+        "--calendar-authority-json", str(cal_auth_p),
+        "--session-authority-json", str(sess_auth_p),
+        "--cost-authority-json", str(cost_auth_p),
+        "--symbol-spec-authority-json", str(spec_auth_p),
+        "--trusted-authority-root", str(trusted_root),
+        "--validation-mode", "synthetic",
+        "--out-json", str(out_syn_p),
+    ])
+    assert rc_syn == 0
+    syn_rep = json.loads(out_syn_p.read_text(encoding="utf-8"))
+    assert syn_rep["verdict"] == "SYNTHETIC_VALIDATED_TICKS"
+    assert syn_rep["readiness_scope"] == "SYNTHETIC_ONLY"
+
+    # 2. End-to-end CLI in broker mode without real probe -> fail closed (exit 1, DATA_PARTIAL)
+    rc_brk = val.main([
+        "--data-dir", str(data_dir),
+        "--mode", "ticks",
+        "--calendar-csv", str(cal_csv),
+        "--calendar-authority-json", str(cal_auth_p),
+        "--session-authority-json", str(sess_auth_p),
+        "--cost-authority-json", str(cost_auth_p),
+        "--symbol-spec-authority-json", str(spec_auth_p),
+        "--trusted-authority-root", str(trusted_root),
+        "--validation-mode", "broker",
+        "--out-json", str(out_brk_p),
+    ])
+    assert rc_brk == 1
+    brk_rep = json.loads(out_brk_p.read_text(encoding="utf-8"))
+    assert brk_rep["verdict"] == "DATA_PARTIAL"
+    assert brk_rep["readiness_scope"] == "SYNTHETIC_OR_UNVERIFIED_PROVENANCE"
