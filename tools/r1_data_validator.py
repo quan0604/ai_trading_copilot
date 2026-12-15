@@ -21,6 +21,9 @@ from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
 from r1_mt5_data_export import (
+    EXPECTED_CURRENCY,
+    EXPECTED_SYMBOL,
+    EXPECTED_SYMBOL_SPEC,
     TIMESTAMP_BASIS,
     datetime_to_utc_ms,
     load_manifest,
@@ -67,6 +70,10 @@ class ValidationReport:
     calendar_status: str = "BLOCKED_DATA_AUTHORITY"
     calendar_days_covered: int = 0
     calendar_high_impact_usd: int = 0
+    cost_authority_ok: bool = False
+    symbol_spec_ok: bool = False
+    m1_spread_ok: bool = True
+    authority_errors: list[str] = field(default_factory=list)
     verdict: str = "DATA_PARTIAL"
 
 
@@ -171,6 +178,80 @@ def _verify_calendar_authority(
     return len(errs) == 0, verified_no_event_days, errs
 
 
+def _verify_symbol_spec_authority(symbol_spec_authority: Any) -> tuple[bool, list[str]]:
+    """Verify 2025 symbol & contract specification authority against EXPECTED_SYMBOL_SPEC."""
+    if symbol_spec_authority is None:
+        return False, ["Missing symbol_spec_authority for 2025"]
+    if not isinstance(symbol_spec_authority, dict):
+        return False, ["Invalid symbol_spec_authority: expected JSON object"]
+
+    errs: list[str] = []
+    if symbol_spec_authority.get("period") != "2025":
+        errs.append(f"symbol_spec_authority period={symbol_spec_authority.get('period')!r} != '2025'")
+    if symbol_spec_authority.get("symbol") != EXPECTED_SYMBOL:
+        errs.append(
+            f"symbol_spec_authority symbol={symbol_spec_authority.get('symbol')!r} != {EXPECTED_SYMBOL!r}"
+        )
+    if symbol_spec_authority.get("currency") != EXPECTED_CURRENCY:
+        errs.append(
+            f"symbol_spec_authority currency={symbol_spec_authority.get('currency')!r} != {EXPECTED_CURRENCY!r}"
+        )
+
+    float_fields = {"point", "contract_size", "volume_min", "volume_step"}
+    for key, exp_val in EXPECTED_SYMBOL_SPEC.items():
+        actual = symbol_spec_authority.get(key)
+        if key in float_fields:
+            parsed = _parse_finite_float(actual) if not isinstance(actual, bool) else None
+            if parsed is None or abs(parsed - float(exp_val)) > 1e-9:
+                errs.append(f"symbol_spec_authority {key}={actual!r} != {exp_val!r}")
+        else:
+            if isinstance(actual, bool) or actual != exp_val:
+                errs.append(f"symbol_spec_authority {key}={actual!r} != {exp_val!r}")
+
+    return len(errs) == 0, errs
+
+
+def _verify_cost_authority(cost_authority: Any, mode: str) -> tuple[bool, bool, list[str]]:
+    """Verify 2025 historical cost authority and M1 hourly spread sample sufficiency."""
+    if cost_authority is None:
+        return False, mode != "m1", ["Missing cost_authority for 2025"]
+    if not isinstance(cost_authority, dict):
+        return False, mode != "m1", ["Invalid cost_authority: expected JSON object"]
+
+    errs: list[str] = []
+    if cost_authority.get("period") != "2025":
+        errs.append(f"cost_authority period={cost_authority.get('period')!r} != '2025'")
+
+    verified_all = (
+        cost_authority.get("verified") is True
+        or (
+            cost_authority.get("commission_verified") is True
+            and cost_authority.get("fee_verified") is True
+            and cost_authority.get("swap_verified") is True
+        )
+    )
+    if not verified_all:
+        errs.append(
+            "cost_authority missing verified=True or all of commission_verified/fee_verified/swap_verified=True"
+        )
+
+    m1_spread_ok = True
+    if mode == "m1":
+        samples = cost_authority.get("hourly_spread_samples")
+        if not isinstance(samples, dict):
+            m1_spread_ok = False
+            errs.append("SPREAD_DATA_INSUFFICIENT")
+        else:
+            for h in (*range(0, 22), 23):
+                raw_cnt = samples.get(h, samples.get(str(h)))
+                if isinstance(raw_cnt, bool) or not isinstance(raw_cnt, int) or raw_cnt < 30:
+                    m1_spread_ok = False
+                    errs.append("SPREAD_DATA_INSUFFICIENT")
+                    break
+
+    return len(errs) == 0 and m1_spread_ok, m1_spread_ok, errs
+
+
 def validate_dataset(
     data_dir: Path,
     mode: str,
@@ -178,6 +259,8 @@ def validate_dataset(
     calendar_csv: Path | None = None,
     calendar_authority: dict[str, Any] | None = None,
     session_authority: dict[str, Any] | None = None,
+    cost_authority: dict[str, Any] | None = None,
+    symbol_spec_authority: dict[str, Any] | None = None,
 ) -> ValidationReport:
     """Validate exported tick or M1 dataset and optional USD 2025 calendar."""
     report = ValidationReport(mode=mode)
@@ -438,6 +521,15 @@ def validate_dataset(
             else:
                 report.calendar_status = "BLOCKED_DATA_AUTHORITY"
 
+    spec_ok, spec_errs = _verify_symbol_spec_authority(symbol_spec_authority)
+    report.symbol_spec_ok = spec_ok
+    report.authority_errors.extend(spec_errs)
+
+    cost_ok, m1_spread_ok, cost_errs = _verify_cost_authority(cost_authority, mode)
+    report.cost_authority_ok = cost_ok
+    report.m1_spread_ok = m1_spread_ok
+    report.authority_errors.extend(cost_errs)
+
     data_ready = (
         report.manifest_ok
         and report.unverified_empty_partitions == 0
@@ -454,6 +546,9 @@ def validate_dataset(
         and report.warmup_ok
         and report.dev_months_covered == 12
         and report.calendar_status == "VERIFIED"
+        and report.cost_authority_ok
+        and report.symbol_spec_ok
+        and (mode != "m1" or report.m1_spread_ok)
     )
     if data_ready:
         report.verdict = "DATA_READY_REAL_TICKS" if mode == "ticks" else "DATA_READY_M1_FALLBACK"
@@ -470,6 +565,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--mode", choices=("ticks", "m1"), default="ticks")
     p.add_argument("--calendar-csv", default=None)
     p.add_argument("--calendar-authority-json", default=None)
+    p.add_argument("--cost-authority-json", default=None)
+    p.add_argument("--symbol-spec-authority-json", default=None)
     p.add_argument("--out-json", default=None)
     args = p.parse_args(argv)
 
@@ -477,11 +574,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.calendar_authority_json:
         cal_auth = json.loads(Path(args.calendar_authority_json).read_text(encoding="utf-8"))
 
+    cost_auth: dict[str, Any] | None = None
+    if args.cost_authority_json:
+        cost_auth = json.loads(Path(args.cost_authority_json).read_text(encoding="utf-8"))
+
+    spec_auth: dict[str, Any] | None = None
+    if args.symbol_spec_authority_json:
+        spec_auth = json.loads(Path(args.symbol_spec_authority_json).read_text(encoding="utf-8"))
+
     rep = validate_dataset(
         Path(args.data_dir),
         args.mode,
         calendar_csv=Path(args.calendar_csv) if args.calendar_csv else None,
         calendar_authority=cal_auth,
+        cost_authority=cost_auth,
+        symbol_spec_authority=spec_auth,
     )
     payload = json.dumps(rep.__dict__, indent=2, sort_keys=True)
     if args.out_json:

@@ -26,12 +26,16 @@ class FakeMT5:
         trade_mode: int = 0,
         server: str = exp.EXPECTED_SERVER,
         company: str = exp.EXPECTED_COMPANY,
+        currency: str = "USD",
+        symbol_overrides: dict[str, Any] | None = None,
         tick_batches: list[Any] | None = None,
         rate_batches: list[Any] | None = None,
     ) -> None:
         self._trade_mode = trade_mode
         self._server = server
         self._company = company
+        self._currency = currency
+        self._symbol_overrides = dict(symbol_overrides or {})
         self._tick_batches = list(tick_batches or [])
         self._rate_batches = list(rate_batches or [])
         self.tick_calls: list[tuple[str, dt.datetime, dt.datetime, int]] = []
@@ -52,7 +56,7 @@ class FakeMT5:
             trade_mode=self._trade_mode,
             server=self._server,
             company=self._company,
-            currency="USD",
+            currency=self._currency,
         )
 
     def terminal_info(self):
@@ -62,19 +66,21 @@ class FakeMT5:
         return symbol == exp.EXPECTED_SYMBOL
 
     def symbol_info(self, symbol: str):
-        return SimpleNamespace(
-            name=symbol,
-            digits=3,
-            point=0.001,
-            trade_contract_size=100.0,
-            volume_min=0.001,
-            volume_step=0.001,
-            volume_max=30.0,
-            trade_stops_level=35,
-            trade_calc_mode=0,
-            swap_long=-6.51,
-            swap_short=2.98,
-        )
+        attrs = {
+            "name": symbol,
+            "digits": 3,
+            "point": 0.001,
+            "trade_contract_size": 100.0,
+            "volume_min": 0.001,
+            "volume_step": 0.001,
+            "volume_max": 30.0,
+            "trade_stops_level": 35,
+            "trade_calc_mode": 0,
+            "swap_long": -6.51,
+            "swap_short": 2.98,
+        }
+        attrs.update(self._symbol_overrides)
+        return SimpleNamespace(**attrs)
 
     def copy_ticks_range(self, symbol: str, date_from: dt.datetime, date_to: dt.datetime, flags: int):
         self.tick_calls.append((symbol, date_from, date_to, flags))
@@ -591,6 +597,8 @@ def test_f10_blocks_nonfinite_nonpositive_and_negative_spread_quotes(
         "ticks",
         calendar_csv=cal_csv,
         calendar_authority=_make_calendar_authority(cal_csv),
+        cost_authority=_make_cost_authority(),
+        symbol_spec_authority=_make_symbol_spec_authority(),
     )
     if kind == "invalid":
         assert rep.invalid_quotes > 0
@@ -619,6 +627,8 @@ def test_f10_m1_blocks_nonfinite_nonpositive_and_invalid_ohlc(tmp_path: Path, oh
         "m1",
         calendar_csv=cal_csv,
         calendar_authority=_make_calendar_authority(cal_csv),
+        cost_authority=_make_cost_authority(),
+        symbol_spec_authority=_make_symbol_spec_authority(),
     )
     assert rep.invalid_quotes > 0
     assert rep.verdict != "DATA_READY_M1_FALLBACK"
@@ -781,6 +791,8 @@ def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode:
         mode,
         calendar_csv=cal_csv,
         calendar_authority=_make_calendar_authority(cal_csv),
+        cost_authority=_make_cost_authority(),
+        symbol_spec_authority=_make_symbol_spec_authority(),
     )
     assert rep.missing_partitions == 0
     assert rep.coverage_errors == []
@@ -916,3 +928,106 @@ def test_f12_calendar_pit_authority_rejects_eur_low_and_hash_mismatch(tmp_path: 
     assert rep_ok.calendar_days_covered == 250
     assert rep_ok.calendar_high_impact_usd == 248
     assert rep_ok.calendar_status == "VERIFIED"
+
+
+def _make_symbol_spec_authority(**overrides: Any) -> dict[str, Any]:
+    spec: dict[str, Any] = {
+        "period": "2025",
+        "symbol": exp.EXPECTED_SYMBOL,
+        "currency": "USD",
+        "digits": 3,
+        "point": 0.001,
+        "contract_size": 100.0,
+        "volume_min": 0.001,
+        "volume_step": 0.001,
+        "stops_level": 35,
+        "calc_mode": 0,
+    }
+    spec.update(overrides)
+    return spec
+
+
+def _make_cost_authority(**overrides: Any) -> dict[str, Any]:
+    cost: dict[str, Any] = {
+        "period": "2025",
+        "commission_verified": True,
+        "fee_verified": True,
+        "swap_verified": True,
+        "hourly_spread_samples": {str(h): 30 for h in (*range(0, 22), 23)},
+    }
+    cost.update(overrides)
+    return cost
+
+
+def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insufficient_m1_spread(
+    tmp_path: Path,
+):
+    # 1. verify_demo_environment rejects currency != "USD" and mismatched symbol specs
+    with pytest.raises(exp.DemoGuardError):
+        exp.verify_demo_environment(FakeMT5(currency="EUR"))
+
+    for field_name, bad_val in [
+        ("trade_contract_size", 10.0),
+        ("digits", 2),
+        ("point", 0.01),
+        ("trade_stops_level", 50),
+        ("trade_calc_mode", 4),
+    ]:
+        with pytest.raises(exp.DemoGuardError):
+            exp.verify_demo_environment(FakeMT5(symbol_overrides={field_name: bad_val}))
+
+    # 2. validate_dataset blocks DATA_READY when cost_authority or symbol_spec_authority is missing/mismatched
+    data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / "m1_full", "m1")
+    cal_auth = _make_calendar_authority(cal_csv)
+
+    rep_missing_auth = val.validate_dataset(
+        data_dir,
+        "m1",
+        calendar_csv=cal_csv,
+        calendar_authority=cal_auth,
+    )
+    assert rep_missing_auth.cost_authority_ok is False
+    assert rep_missing_auth.symbol_spec_ok is False
+    assert rep_missing_auth.verdict != "DATA_READY_M1_FALLBACK"
+
+    rep_wrong_period = val.validate_dataset(
+        data_dir,
+        "m1",
+        calendar_csv=cal_csv,
+        calendar_authority=cal_auth,
+        cost_authority=_make_cost_authority(period="2026"),
+        symbol_spec_authority=_make_symbol_spec_authority(period="2026"),
+    )
+    assert rep_wrong_period.cost_authority_ok is False
+    assert rep_wrong_period.symbol_spec_ok is False
+    assert rep_wrong_period.verdict != "DATA_READY_M1_FALLBACK"
+
+    # 3. M1 spread sufficiency: any active UTC hour (0..21, 23) with < 30 samples blocks DATA_READY_M1_FALLBACK
+    insufficient_samples = {str(h): 30 for h in (*range(0, 22), 23)}
+    insufficient_samples["14"] = 29
+    rep_low_spread = val.validate_dataset(
+        data_dir,
+        "m1",
+        calendar_csv=cal_csv,
+        calendar_authority=cal_auth,
+        cost_authority=_make_cost_authority(hourly_spread_samples=insufficient_samples),
+        symbol_spec_authority=_make_symbol_spec_authority(),
+    )
+    assert rep_low_spread.m1_spread_ok is False
+    assert "SPREAD_DATA_INSUFFICIENT" in rep_low_spread.authority_errors
+    assert rep_low_spread.verdict != "DATA_READY_M1_FALLBACK"
+
+    # 4. >= 30 samples on all active hours (0..21, 23) passes
+    rep_ok = val.validate_dataset(
+        data_dir,
+        "m1",
+        calendar_csv=cal_csv,
+        calendar_authority=cal_auth,
+        cost_authority=_make_cost_authority(),
+        symbol_spec_authority=_make_symbol_spec_authority(),
+    )
+    assert rep_ok.cost_authority_ok is True
+    assert rep_ok.symbol_spec_ok is True
+    assert rep_ok.m1_spread_ok is True
+    assert rep_ok.authority_errors == []
+    assert rep_ok.verdict == "DATA_READY_M1_FALLBACK"

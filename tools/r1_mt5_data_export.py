@@ -26,6 +26,16 @@ EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=UTC)
 EXPECTED_COMPANY = "OANDA Global Markets Limited"
 EXPECTED_SERVER = "OANDA_Global-Demo-1"
 EXPECTED_SYMBOL = "XAUUSD.sml"
+EXPECTED_CURRENCY = "USD"
+EXPECTED_SYMBOL_SPEC: dict[str, int | float] = {
+    "digits": 3,
+    "point": 0.001,
+    "contract_size": 100.0,
+    "volume_min": 0.001,
+    "volume_step": 0.001,
+    "stops_level": 35,
+    "calc_mode": 0,
+}
 TIMESTAMP_BASIS = "MT5_SERVER_EPOCH_GD0_TZ_NY_CLOSE"
 DEFAULT_MIN_FREE_BYTES = 1_073_741_824  # 1 GiB
 
@@ -185,12 +195,40 @@ def verify_demo_environment(
         raise DemoGuardError(f"Unexpected server '{server}', expected '{expected_server}'.")
     if expected_company and company != expected_company:
         raise DemoGuardError(f"Unexpected company '{company}', expected '{expected_company}'.")
+    if currency != EXPECTED_CURRENCY:
+        raise DemoGuardError(f"Unexpected account currency '{currency}', expected '{EXPECTED_CURRENCY}'.")
 
     if not client.symbol_select(expected_symbol, True):
         raise DemoGuardError(f"Failed to select symbol '{expected_symbol}': {client.last_error()}")
     sym = client.symbol_info(expected_symbol)
     if sym is None:
         raise DemoGuardError(f"symbol_info('{expected_symbol}') returned None: {client.last_error()}")
+
+    spec_attr_map = (
+        ("digits", "digits", False),
+        ("point", "point", True),
+        ("contract_size", "trade_contract_size", True),
+        ("volume_min", "volume_min", True),
+        ("volume_step", "volume_step", True),
+        ("stops_level", "trade_stops_level", False),
+        ("calc_mode", "trade_calc_mode", False),
+    )
+    for spec_key, attr_name, is_float in spec_attr_map:
+        expected_val = EXPECTED_SYMBOL_SPEC[spec_key]
+        actual_val = getattr(sym, attr_name, None)
+        if actual_val is None:
+            raise DemoGuardError(
+                f"Symbol '{expected_symbol}' missing attribute '{attr_name}' (expected {expected_val})."
+            )
+        if is_float:
+            if abs(float(actual_val) - float(expected_val)) > 1e-9:
+                raise DemoGuardError(
+                    f"Symbol '{expected_symbol}' {attr_name}={actual_val!r} != expected {expected_val!r}."
+                )
+        elif actual_val != expected_val:
+            raise DemoGuardError(
+                f"Symbol '{expected_symbol}' {attr_name}={actual_val!r} != expected {expected_val!r}."
+            )
 
     term = client.terminal_info()
     return {
