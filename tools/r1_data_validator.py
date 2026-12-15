@@ -126,12 +126,57 @@ def ny_trading_day_key(utc_ms: int) -> dt.date:
     return ny_dt.date()
 
 
+def _verify_calendar_authority(
+    calendar_authority: Any,
+    calendar_csv: Path,
+    usd_cal_days: set[dt.date],
+) -> tuple[bool, int, list[str]]:
+    """Verify Calendar Point-in-Time authority manifest and count verified no-event days."""
+    if calendar_authority is None:
+        return False, 0, []
+    if not isinstance(calendar_authority, dict):
+        return False, 0, ["Invalid calendar_authority: expected JSON object"]
+
+    errs: list[str] = []
+    if calendar_authority.get("point_in_time_verified") is not True:
+        errs.append("Calendar authority point_in_time_verified is not True")
+
+    source = calendar_authority.get("source")
+    if not isinstance(source, str) or not source.strip():
+        errs.append("Calendar authority missing non-empty source")
+
+    known_at = calendar_authority.get("known_at_utc")
+    if not isinstance(known_at, str) or not known_at.strip():
+        errs.append("Calendar authority missing non-empty known_at_utc")
+    else:
+        try:
+            parse_utc_iso(known_at)
+        except ValueError:
+            errs.append(f"Calendar authority invalid known_at_utc: {known_at!r}")
+
+    expected_sha = calendar_authority.get("calendar_sha256")
+    actual_sha = sha256_file(calendar_csv)
+    if not isinstance(expected_sha, str) or expected_sha != actual_sha:
+        errs.append(f"Calendar SHA-256 mismatch: {expected_sha!r} != {actual_sha!r}")
+
+    raw_no_event = calendar_authority.get("verified_no_event_days", [])
+    if isinstance(raw_no_event, (list, tuple, set)):
+        usd_day_strs = {d.isoformat() for d in usd_cal_days}
+        verified_no_event_days = len({str(d) for d in raw_no_event} - usd_day_strs)
+    elif isinstance(raw_no_event, int) and not isinstance(raw_no_event, bool):
+        verified_no_event_days = max(0, raw_no_event)
+    else:
+        verified_no_event_days = 0
+
+    return len(errs) == 0, verified_no_event_days, errs
+
+
 def validate_dataset(
     data_dir: Path,
     mode: str,
     *,
     calendar_csv: Path | None = None,
-    calendar_point_in_time_verified: bool = False,
+    calendar_authority: dict[str, Any] | None = None,
     session_authority: dict[str, Any] | None = None,
 ) -> ValidationReport:
     """Validate exported tick or M1 dataset and optional USD 2025 calendar."""
@@ -356,7 +401,7 @@ def validate_dataset(
             report.coverage_errors.append(f"{day_iso}: missing 20:00Z exit coverage")
 
     if calendar_csv and calendar_csv.exists():
-        cal_days: set[dt.date] = set()
+        usd_cal_days: set[dt.date] = set()
         high_usd = 0
         cal_text = None
         for enc in ("utf-8-sig", "utf-16", "cp1252"):
@@ -368,6 +413,7 @@ def validate_dataset(
         if cal_text is None:
             report.manifest_ok = False
             report.manifest_errors.append(f"Unable to decode calendar CSV: {calendar_csv}")
+            report.calendar_status = "BLOCKED_DATA_AUTHORITY"
         else:
             reader = csv.DictReader(cal_text.splitlines())
             for row in reader:
@@ -376,18 +422,21 @@ def validate_dataset(
                     continue
                 c_dt = parse_utc_iso(utc_iso)
                 if DEV_START <= c_dt < DEV_END:
-                    cal_days.add(c_dt.date())
-                    if (
-                        row.get("currency", "").upper() == "USD"
-                        and row.get("importance", "").upper() in ("HIGH", "CALENDAR_IMPORTANCE_HIGH", "3")
-                    ):
-                        high_usd += 1
-        report.calendar_days_covered = len(cal_days)
-        report.calendar_high_impact_usd = high_usd
-        if calendar_point_in_time_verified and report.calendar_days_covered >= 250:
-            report.calendar_status = "VERIFIED"
-        else:
-            report.calendar_status = "BLOCKED_DATA_AUTHORITY"
+                    if row.get("currency", "").upper() == "USD":
+                        usd_cal_days.add(c_dt.date())
+                        if row.get("importance", "").upper() in ("HIGH", "CALENDAR_IMPORTANCE_HIGH", "3"):
+                            high_usd += 1
+            auth_ok, verified_no_event_days, auth_errors = _verify_calendar_authority(
+                calendar_authority, calendar_csv, usd_cal_days
+            )
+            if auth_errors:
+                report.manifest_errors.extend(auth_errors)
+            report.calendar_days_covered = len(usd_cal_days) + verified_no_event_days
+            report.calendar_high_impact_usd = high_usd
+            if auth_ok and report.calendar_days_covered >= 250 and report.calendar_high_impact_usd > 0:
+                report.calendar_status = "VERIFIED"
+            else:
+                report.calendar_status = "BLOCKED_DATA_AUTHORITY"
 
     data_ready = (
         report.manifest_ok
@@ -420,15 +469,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--data-dir", required=True)
     p.add_argument("--mode", choices=("ticks", "m1"), default="ticks")
     p.add_argument("--calendar-csv", default=None)
-    p.add_argument("--calendar-pit-verified", action="store_true")
+    p.add_argument("--calendar-authority-json", default=None)
     p.add_argument("--out-json", default=None)
     args = p.parse_args(argv)
+
+    cal_auth: dict[str, Any] | None = None
+    if args.calendar_authority_json:
+        cal_auth = json.loads(Path(args.calendar_authority_json).read_text(encoding="utf-8"))
 
     rep = validate_dataset(
         Path(args.data_dir),
         args.mode,
         calendar_csv=Path(args.calendar_csv) if args.calendar_csv else None,
-        calendar_point_in_time_verified=args.calendar_pit_verified,
+        calendar_authority=cal_auth,
     )
     payload = json.dumps(rep.__dict__, indent=2, sort_keys=True)
     if args.out_json:

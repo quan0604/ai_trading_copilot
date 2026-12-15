@@ -289,7 +289,7 @@ def test_validator_warmup_coverage_and_calendar_authority(tmp_path: Path):
         "1,10,NFP,USD,HIGH,2025-01-10T13:30:00Z\n",
         encoding="utf-8",
     )
-    rep = val.validate_dataset(tmp_path, "m1", calendar_csv=cal_csv, calendar_point_in_time_verified=False)
+    rep = val.validate_dataset(tmp_path, "m1", calendar_csv=cal_csv, calendar_authority=None)
     assert rep.manifest_ok is True
     assert rep.total_rows == 2
     assert rep.dev_months_covered == 1
@@ -590,7 +590,7 @@ def test_f10_blocks_nonfinite_nonpositive_and_negative_spread_quotes(
         tmp_path,
         "ticks",
         calendar_csv=cal_csv,
-        calendar_point_in_time_verified=True,
+        calendar_authority=_make_calendar_authority(cal_csv),
     )
     if kind == "invalid":
         assert rep.invalid_quotes > 0
@@ -618,7 +618,7 @@ def test_f10_m1_blocks_nonfinite_nonpositive_and_invalid_ohlc(tmp_path: Path, oh
         tmp_path,
         "m1",
         calendar_csv=cal_csv,
-        calendar_point_in_time_verified=True,
+        calendar_authority=_make_calendar_authority(cal_csv),
     )
     assert rep.invalid_quotes > 0
     assert rep.verdict != "DATA_READY_M1_FALLBACK"
@@ -743,7 +743,7 @@ def test_f11_rejects_sparse_12_month_and_sparse_warmup_mocks(tmp_path: Path):
         sparse_dir,
         "ticks",
         calendar_csv=cal_csv,
-        calendar_point_in_time_verified=True,
+        calendar_authority=_make_calendar_authority(cal_csv),
     )
     assert rep_sparse.verdict != "DATA_READY_REAL_TICKS"
     assert rep_sparse.missing_partitions > 0
@@ -761,7 +761,7 @@ def test_f11_rejects_sparse_12_month_and_sparse_warmup_mocks(tmp_path: Path):
         outage_dir,
         "ticks",
         calendar_csv=outage_cal,
-        calendar_point_in_time_verified=True,
+        calendar_authority=_make_calendar_authority(outage_cal),
     )
     assert len(rep_outage.coverage_errors) > 0
     assert not rep_outage.verdict.startswith("DATA_READY")
@@ -780,7 +780,7 @@ def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode:
         data_dir,
         mode,
         calendar_csv=cal_csv,
-        calendar_point_in_time_verified=True,
+        calendar_authority=_make_calendar_authority(cal_csv),
     )
     assert rep.missing_partitions == 0
     assert rep.coverage_errors == []
@@ -789,3 +789,130 @@ def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode:
     assert rep.atr_m15_seed_ready is True
     assert rep.warmup_ok is True
     assert rep.verdict == expected_verdict
+
+
+def _make_calendar_authority(
+    cal_csv: Path,
+    *,
+    point_in_time_verified: Any = True,
+    source: str | None = "mt5_calendar_pit_export",
+    known_at_utc: str | None = "2025-12-31T23:59:59Z",
+    verified_no_event_days: list[str] | int = (),
+    sha_override: str | None = None,
+) -> dict[str, Any]:
+    manifest: dict[str, Any] = {
+        "calendar_sha256": sha_override if sha_override is not None else exp.sha256_file(cal_csv),
+        "point_in_time_verified": point_in_time_verified,
+        "verified_no_event_days": list(verified_no_event_days)
+        if isinstance(verified_no_event_days, (list, tuple, set))
+        else verified_no_event_days,
+    }
+    if source is not None:
+        manifest["source"] = source
+    if known_at_utc is not None:
+        manifest["known_at_utc"] = known_at_utc
+    return manifest
+
+
+def test_f12_calendar_pit_authority_rejects_eur_low_and_hash_mismatch(tmp_path: Path):
+    # Base dataset (minimal M1 bar)
+    d0 = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
+    d1 = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
+    bars = [_m1(dt.datetime(2025, 1, 2, 7, 0, tzinfo=UTC))]
+    client = FakeMT5(rate_batches=[bars])
+    exp.run_export(
+        client,
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="m1",
+        start_utc=d0,
+        end_utc=d1,
+        out_dir=tmp_path,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+    )
+
+    # 1. 250 days of EUR LOW events with valid calendar_authority MUST NOT yield VERIFIED
+    eur_cal = tmp_path / "eur_low.csv"
+    eur_lines = ["event_id,occurrence_id,event_name,currency,importance,utc_iso"]
+    cal_start = dt.datetime(2025, 1, 2, 10, 0, tzinfo=UTC)
+    for i in range(250):
+        c_dt = cal_start + dt.timedelta(days=i)
+        eur_lines.append(f"{i},{i},EurEvt,EUR,LOW,{c_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}")
+    eur_cal.write_text("\n".join(eur_lines) + "\n", encoding="utf-8")
+
+    rep_eur = val.validate_dataset(
+        tmp_path,
+        "m1",
+        calendar_csv=eur_cal,
+        calendar_authority=_make_calendar_authority(eur_cal),
+    )
+    assert rep_eur.calendar_days_covered == 0
+    assert rep_eur.calendar_high_impact_usd == 0
+    assert rep_eur.calendar_status == "BLOCKED_DATA_AUTHORITY"
+
+    # 2. Valid 250d USD calendar with invalid/missing calendar_authority variants MUST remain BLOCKED
+    usd_cal = _write_250d_usd_calendar(tmp_path / "usd_250d.csv")
+
+    # 2a. Missing calendar_authority
+    rep_no_auth = val.validate_dataset(tmp_path, "m1", calendar_csv=usd_cal, calendar_authority=None)
+    assert rep_no_auth.calendar_status == "BLOCKED_DATA_AUTHORITY"
+
+    # 2b. Mismatched calendar_sha256
+    rep_bad_sha = val.validate_dataset(
+        tmp_path,
+        "m1",
+        calendar_csv=usd_cal,
+        calendar_authority=_make_calendar_authority(usd_cal, sha_override="0" * 64),
+    )
+    assert rep_bad_sha.calendar_status == "BLOCKED_DATA_AUTHORITY"
+    assert len(rep_bad_sha.manifest_errors) > 0
+
+    # 2c. point_in_time_verified != True
+    rep_not_pit = val.validate_dataset(
+        tmp_path,
+        "m1",
+        calendar_csv=usd_cal,
+        calendar_authority=_make_calendar_authority(usd_cal, point_in_time_verified=False),
+    )
+    assert rep_not_pit.calendar_status == "BLOCKED_DATA_AUTHORITY"
+
+    # 2d. Missing known_at_utc
+    rep_no_known = val.validate_dataset(
+        tmp_path,
+        "m1",
+        calendar_csv=usd_cal,
+        calendar_authority=_make_calendar_authority(usd_cal, known_at_utc=None),
+    )
+    assert rep_no_known.calendar_status == "BLOCKED_DATA_AUTHORITY"
+
+    # 2e. Missing source
+    rep_no_src = val.validate_dataset(
+        tmp_path,
+        "m1",
+        calendar_csv=usd_cal,
+        calendar_authority=_make_calendar_authority(usd_cal, source=""),
+    )
+    assert rep_no_src.calendar_status == "BLOCKED_DATA_AUTHORITY"
+
+    # 3. Valid USD calendar + matching calendar_authority + verified_no_event_days -> VERIFIED
+    # Use 248 USD event days + 3 verified_no_event_days (1 overlapping, 2 new => 250 total)
+    usd_248 = tmp_path / "usd_248d.csv"
+    lines_248 = ["event_id,occurrence_id,event_name,currency,importance,utc_iso"]
+    for i in range(248):
+        c_dt = cal_start + dt.timedelta(days=i)
+        lines_248.append(f"{i},{i},Evt,USD,HIGH,{c_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}")
+    usd_248.write_text("\n".join(lines_248) + "\n", encoding="utf-8")
+
+    auth_ok = _make_calendar_authority(
+        usd_248,
+        verified_no_event_days=["2025-01-02", "2025-12-25", "2025-12-26"],
+    )
+    rep_ok = val.validate_dataset(
+        tmp_path,
+        "m1",
+        calendar_csv=usd_248,
+        calendar_authority=auth_ok,
+    )
+    assert rep_ok.calendar_days_covered == 250
+    assert rep_ok.calendar_high_impact_usd == 248
+    assert rep_ok.calendar_status == "VERIFIED"
