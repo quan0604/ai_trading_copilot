@@ -2,6 +2,22 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R10] 2026-12-15 — Strict Spread Source Binding
+
+Theo R1-DO-021, ràng buộc mọi phép đo spread với sequence, timestamp và Bid/Ask trong nguồn có hash thuộc registry DO. Tính lại count và median từ các phép đo đã xác minh. Cập nhật fixture tổng hợp và chuyển 7 strict xfail R9 thành test bắt buộc. Báo cáo tại `docs/reviews/R1-DATA-002-R10_REMEDIATION_REPORT.md`.
+
+SHA-256 blob Git chuẩn hóa LF.
+
+| File | Trước | Sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | d2c8d9513592172256c49e4d222671e8efef269a158c0831efa7158ca54dadbb | 476aed98441ee62f03ec9d26213bd17be87f3f643f7aa45508a6c5783c21875c |
+| `tests/test_r1_data_export.py` | 713f7c079cfe830a2f2c87c19c5be2e076c404e37f53fcc7fc6744e1fdd8c7bb | c3e774a0dfdbafda1f8aaef505d0d205dbf375345dbb9a7cc17e02ebe1b16a11 |
+| `tests/test_r1_data_r7_independent_qa.py` | 16da4790d644fc7c2e66b5c16dc18cb939b2c078e2ea3161e2cdcf2600348cec | 47325246dcbc51666e7895848a78775ef263f09e34ebd6f8e6b4a80a52fd5275 |
+| `tests/test_r1_data_r8_independent_qa.py` | 172bfa2126dc99550e2726cf1fb45746643a3642817fc6beb555e5863ce691b2 | 3974c365d0eff45be2de4c06d0536806f60ae25f30910f58c8d4f0ea6052a333 |
+| `tests/test_r1_data_r9_independent_qa.py` | fd14eb0a4c4580bba9302ae4a5c8e278a199cdda8451533c2dec9b76a56b79db | f1d0892e3bb0a9209cdac2236d385c1d5dd886ee370ef30e8c7188d6ab4b24ff |
+| `CHANGELOG.md` | 58c78a1237e1e3d94f35869a8d80d59ed28e6a7245c714c5f0034940fc547158 | Xem commit |
+| `docs/reviews/R1-DATA-002-R10_REMEDIATION_REPORT.md` | Mới | Xem commit |
+
 ## [R1-DATA-002-R9-QA-REPORT] 2026-12-15 — Bàn giao báo cáo độc lập
 
 Bàn giao verdict REMEDIATION_REQUIRED cho Decision Owner. P01 chờ quyết định.
