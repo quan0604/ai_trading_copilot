@@ -431,3 +431,9 @@ Kiểm tra tài liệu bằng Python trên nội dung UTF-8 gồm liên kết lo
 - `docs/gates/GD1_GATE_1.md` SHA-256 `d01773f8d7fd94e131be077f3939523a60e880a1ac9168d9b3fe08987bb114b2`.
 - `docs/gates/GD1_POSTMORTEM.md` SHA-256 `8ae004d27608c70d10a1ff607f58d424af85d57fdf28a7c55a1b59c5a7cf44e5`.
 - `docs/proposals/MANUAL_TRADING_RISK_JOURNAL.md` SHA-256 `ed79ceb82b70b1e6d866383b5aca12d68a5ab6858c4c195939ec460cf2856b3e`.
+
+## [EXP-010] 2026-12-15 — HistData source adapter
+
+- Ghi nhận protocol v1.1 được chấp nhận có điều kiện theo R1-DO-035 và clarification/authorization R1-DO-036; hash protocol xác nhận `9fbf2ae84e10966fecc9b5c70b86d90847c65d7b6e24743c15c3334662b0b907`.
+- Thêm HistData ZIP/ASCII streaming adapter, exact Decimal parsing, raw timestamp/physical row provenance, archive integrity/path validation, manifest, free-flow URL download và resume conflict guard; thêm synthetic tests và implementation report.
+- Không tải raw archive, không sửa protocol/P01/R1 production tooling, không chạy backtest/DEV/HOLDOUT. Base hash: `eac72958e4ec5acbb5c2c5ddcd30811c5dace756`.
