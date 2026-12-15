@@ -2,6 +2,17 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R10-QA] 2026-12-15 — Bằng chứng kiểm toán đóng finding
+
+Theo R1-DO-022, kiểm bảy ca R9 và bổ sung đối chứng chọn mẫu spread. Verdict REMEDIATION_REQUIRED. Không sửa production hoặc authority.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `tests/test_r1_data_r10_independent_qa.py` | Mới | `5142e6a0aadaf2f04a6d99f9d266221a8675fc8396714679e1b4ad2e13a5dc62` |
+| `docs/reviews/R1-DATA-002-R10_QA_TEST_EVIDENCE.json` | Mới | `ed12482298d44c3adb9595021561268cbe2547de06dc6f30c4da86c7fff1888e` |
+| `docs/reviews/R1-DATA-002-R10_QA_INTEGRITY.json` | Mới | `86bb371f38dff9e330ac74a03703d250233e906a38549512b4a6a7b6461630b4` |
+| `CHANGELOG.md` | `40117cbcb32f60b5ea09a40f18b759fdd7db8a7cbb20ad73f8ad8c66574039fe` | Xem commit |
+
 ## [R1-DATA-002-R10] 2026-12-15 — Strict Spread Source Binding
 
 Theo R1-DO-021, ràng buộc mọi phép đo spread với sequence, timestamp và Bid/Ask trong nguồn có hash thuộc registry DO. Tính lại count và median từ các phép đo đã xác minh. Cập nhật fixture tổng hợp và chuyển 7 strict xfail R9 thành test bắt buộc. Báo cáo tại `docs/reviews/R1-DATA-002-R10_REMEDIATION_REPORT.md`.

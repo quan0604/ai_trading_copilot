@@ -1,0 +1,30 @@
+{
+  "task": "R1-DATA-002-R10-QA",
+  "target_sha": "163610c4dd5f0c872bd93b546bea9f84266dfd82",
+  "implementation_sha": "e19d1a7d3f4179eeec6130f2cf24cda07d86797f",
+  "full_regression": {
+    "command": "python -u -B -m pytest -q -r xX -p no:cacheprovider --basetemp <temporary-directory> tests/",
+    "exit_code": 0,
+    "elapsed_seconds": 221.45,
+    "summary_lines": [
+      "XFAIL tests/test_r1_data_r10_independent_qa.py::test_source_subset_cannot_silently_change_hourly_median - R10-QA-F01: unapproved selection from an approved source",
+      "158 passed, 1 xfailed in 220.67s (0:03:40)"
+    ],
+    "stderr_note": "No stderr"
+  },
+  "r9_seven_cases": {
+    "command": "python -B -m pytest -q -r f -p no:cacheprovider --basetemp <temporary-directory> tests/test_r1_data_r9_independent_qa.py -k registered_spread_source_must_bind_every_claim",
+    "exit_code": 0,
+    "summary_lines": [
+      "7 passed, 9 deselected in 4.80s"
+    ]
+  },
+  "selection_raw": {
+    "command": "python -B -m pytest -q -r f -p no:cacheprovider --runxfail --basetemp <temporary-directory> tests/test_r1_data_r10_independent_qa.py::test_source_subset_cannot_silently_change_hourly_median",
+    "exit_code": 1,
+    "summary_lines": [
+      "FAILED tests/test_r1_data_r10_independent_qa.py::test_source_subset_cannot_silently_change_hourly_median",
+      "1 failed in 4.60s"
+    ]
+  }
+}
