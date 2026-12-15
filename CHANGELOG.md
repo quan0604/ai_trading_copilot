@@ -2,6 +2,17 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R6] 2026-12-15 — Session & Decision Boundary Correction (`R6-F01`..`R6-F02`)
+
+Base `19dd12d68acf06f910e081fa93bc674ebc188399`. Sửa `_expected_d1_m15_buckets` theo NY DST, Sunday `18:00 NY` open, `early_close_times` và loại bỏ partial warm-up bars khỏi `complete_d1_set` (`R6-F01`); sửa Calendar PIT boundaries theo preregistration phủ H1 `W=2/3/4` (`[lo_dt, lo_dt+4h]`) và H2 closed `±30m` (`[06:30Z, 17:30Z]`) (`R6-F02`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `65 passed in 119.59s`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | `8cf484315c0b03f46841fb65a5d06913b41e98e00283b15183ff5af2de29d86e` | `373a6c6fc5c945718255b350a655c5533a49b9a31e8d74e9bd9b4b9737067500` |
+| `tests/test_r1_data_export.py` | `7a704ff6f36f66448d05c577b4b9efb827c1ff1061d9a698d6fed45227a8b7a6` | `e657177e0b219c630f2e2131f9f0bfb8e875b286881741a14c8fdc0d26b5f16a` |
+| `docs/reviews/R1-DATA-002-R6_REMEDIATION_REPORT.md` | Mới | Xem báo cáo |
+| `CHANGELOG.md` | `18f658d565bc4deddc5dd98cd96f8d39e9c7dc80de2f6773408712881ae08921` | Xem commit |
+
 ## [R1-DATA-002-R5] 2026-12-15 — Data Readiness Contract (`R5-F01`..`R5-F05`)
 
 Base `c4441ae0699adbda90376d75b6c9459a88567774`. Hoàn thiện Data Readiness Contract: ràng buộc `broker_probe_evidence` với `dataset_id`, `mode`, `acquisition_start/end`, `manifest_sha256` và `partition_hashes` (`R5-F01`), bổ sung `--trusted-authority-root`/`--broker-probe-json`/`--validation-mode` vào CLI (`R5-F02`), kiểm tra Calendar PIT tại decision windows H1/H2 (`R5-F03`), xác minh đủ 100% M15 buckets theo biên phiên `17:00 NY` thay cho heuristic đếm giờ (`R5-F04`), và ràng buộc M1 DO decision với `DECISION_OWNER` + `APPROVED` (`R5-F05`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `63 passed in 111.76s`.
