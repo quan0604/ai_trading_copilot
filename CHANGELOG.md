@@ -1,3 +1,12 @@
+# [R1-FREE-DATA-003] 2026-12-15 — HistData Source Qualification
+
+Theo R1-DO-032, tải lại raw ZIP pilot (hash khớp R1-FREE-DATA-002) và sáu archive tháng 3/10/11 của 2024–2025 qua free browser flow. Đối chiếu DST theo NIST, giá theo CME Gold futures và ghi rõ giới hạn khác spot. Quyền tải/nghiên cứu cá nhân phù hợp với mục đích HistData nêu; timezone raw vẫn `UNKNOWN` do gap chuyển giờ không khớp một crosswalk xác nhận, đơn vị giá chỉ provisional. Kết luận `NO-GO` cho dataset UTC-ready; bàn giao contract/adapter riêng và giới hạn tái sử dụng P01. Raw ZIP ở ngoài repo. Không sửa code/validator/exporter/preregistration; không chạy tests, backtest, DEV hoặc HOLDOUT.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/reviews/R1-FREE-DATA-003_QUALIFICATION_REPORT.md` | Mới | `4c5f73032288acfaca0858ede6bbb4d763c81eb357592ddb7722940bcbd44cbf` |
+| `CHANGELOG.md` | `426401349f1e94162521d7a55fd1ecac3945a9b7ee3a17f7ec6ff2c34b5fc5fe` | Xem commit |
+
 # [R1-FREE-DATA-002] 2026-12-15 — Pilot tải dữ liệu miễn phí
 
 Kiểm tra Cloud egress sau cập nhật: Dukascopy direct feed trả HTTP 503 từ proxy; HistData Generic ASCII Tick tải được miễn phí cho 2024-08 và 2025-09. Ghi nhận raw ZIP SHA-256, chất lượng mẫu, giới hạn UTC/price scale, GO/NO-GO và đề xuất adapter/contract riêng. Raw ZIP ở ngoài repository; không dùng S3 Requester Pays, không sửa preregistration, không chạy backtest/DEV/HOLDOUT.
