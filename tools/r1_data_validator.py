@@ -123,25 +123,34 @@ def _row_timestamp_valid(row: dict[str, str], mode: str, utc_ms: int) -> bool:
     return raw_ms == utc_ms and offset_h == 0
 
 
-def _expected_d1_m15_buckets(d1_day: dt.date, rollover_utc_hour: int = 22) -> set[int]:
-    """Return exact expected 15-min UTC buckets for a 17:00 America/New_York D1 session."""
+def _expected_d1_m15_buckets(
+    d1_day: dt.date,
+    *,
+    sunday_open_ny_hour: int = 18,
+    rollover_ny_hour: int = 17,
+    early_close_utc_hhmm: str | None = None,
+) -> tuple[set[int], bool]:
+    """Return (expected M15 buckets, is_partial_boundary) for a 17:00 America/New_York D1 session."""
     prev_day = d1_day - dt.timedelta(days=1)
-    ny_start = dt.datetime.combine(prev_day, dt.time(17, 0), tzinfo=NY_TZ).astimezone(UTC)
-    ny_end = dt.datetime.combine(d1_day, dt.time(17, 0), tzinfo=NY_TZ).astimezone(UTC)
+    open_ny_hour = sunday_open_ny_hour if d1_day.weekday() == 0 else rollover_ny_hour + 1
+    sess_start = dt.datetime.combine(prev_day, dt.time(open_ny_hour, 0), tzinfo=NY_TZ).astimezone(UTC)
+    if early_close_utc_hhmm:
+        hh, mm = (int(x) for x in early_close_utc_hhmm.split(":"))
+        sess_end = dt.datetime.combine(d1_day, dt.time(hh, mm), tzinfo=UTC)
+    else:
+        sess_end = dt.datetime.combine(d1_day, dt.time(rollover_ny_hour, 0), tzinfo=NY_TZ).astimezone(UTC)
+
     warmup_floor = dt.datetime.combine(WARMUP_START_DATE, dt.time(0, 0), tzinfo=UTC)
-    if ny_start < warmup_floor:
-        ny_start = warmup_floor
-    if d1_day.weekday() == 0:
-        mon_floor = dt.datetime.combine(d1_day, dt.time(0, 0), tzinfo=UTC)
-        if ny_start < mon_floor:
-            ny_start = mon_floor
+    is_partial_boundary = sess_start < warmup_floor
+    if is_partial_boundary:
+        sess_start = warmup_floor
+
     buckets: set[int] = set()
-    cur = ny_start
-    while cur < ny_end:
-        if cur.hour != rollover_utc_hour:
-            buckets.add(datetime_to_utc_ms(cur) // 900_000)
+    cur = sess_start
+    while cur < sess_end:
+        buckets.add(datetime_to_utc_ms(cur) // 900_000)
         cur += dt.timedelta(minutes=15)
-    return buckets
+    return buckets, is_partial_boundary
 
 
 def _verify_broker_probe_evidence(
@@ -974,12 +983,27 @@ def validate_dataset(
                 f"Partition {part_id} row_count mismatch: manifest={rec.get('row_count')} actual={part_rows}"
             )
 
-    # Require >= 101 complete D1 days (every expected NY 17:00 session M15 bucket present, no hour-count heuristic)
+    # Require >= 101 complete D1 days (every expected NY 17:00 session M15 bucket present, excluding partial boundary bars)
     # and >= 201 M15 bars, with real prevClose from latest expected warm-up trading day & Wilder ATR seeds.
-    rollover_h = int((session_authority or {}).get("rollover_utc_hour", 22))
+    sunday_open_ny_hour = int((session_authority or {}).get("sunday_open_ny_hour", 18))
+    rollover_ny_hour = int((session_authority or {}).get("rollover_ny_hour", 17))
+    early_close_times = (session_authority or {}).get("early_close_times", {})
+    if not isinstance(early_close_times, dict):
+        early_close_times = {}
+
     complete_d1_set: set[dt.date] = set()
+    partial_boundary_days: set[dt.date] = set()
     for d1_day in warmup_d1_ohlc:
-        exp_m15 = _expected_d1_m15_buckets(d1_day, rollover_utc_hour=rollover_h)
+        ec_hhmm = early_close_times.get(d1_day.isoformat())
+        exp_m15, is_partial_b = _expected_d1_m15_buckets(
+            d1_day,
+            sunday_open_ny_hour=sunday_open_ny_hour,
+            rollover_ny_hour=rollover_ny_hour,
+            early_close_utc_hhmm=ec_hhmm,
+        )
+        if is_partial_b:
+            partial_boundary_days.add(d1_day)
+            continue
         if not exp_m15 or not (exp_m15 <= warmup_d1_m15.get(d1_day, set())):
             continue
         if mode == "m1" and any(len(warmup_m15_m1_counts.get(b, ())) != 15 for b in exp_m15):
@@ -1002,9 +1026,16 @@ def validate_dataset(
     w_end = DEV_START.date()
     while w_cur < w_end:
         if w_cur.weekday() < 5 and w_cur.isoformat() not in verified_holidays:
-            expected_warmup_days.append(w_cur)
-            if w_cur not in complete_d1_set:
-                report.coverage_errors.append(f"{w_cur.isoformat()}: incomplete or missing warm-up D1 bar")
+            _, is_pb = _expected_d1_m15_buckets(
+                w_cur,
+                sunday_open_ny_hour=sunday_open_ny_hour,
+                rollover_ny_hour=rollover_ny_hour,
+                early_close_utc_hhmm=early_close_times.get(w_cur.isoformat()),
+            )
+            if not is_pb:
+                expected_warmup_days.append(w_cur)
+                if w_cur not in complete_d1_set:
+                    report.coverage_errors.append(f"{w_cur.isoformat()}: incomplete or missing warm-up D1 bar")
         w_cur += dt.timedelta(days=1)
 
     latest_expected_warmup_day = expected_warmup_days[-1] if expected_warmup_days else None
@@ -1131,13 +1162,13 @@ def validate_dataset(
                                 known_dt = parse_utc_iso(row_known_at)
                                 lo_h = london_open_utc_hour(c_dt.date())
                                 lo_dt = dt.datetime.combine(c_dt.date(), dt.time(lo_h, 0), tzinfo=UTC)
-                                h1_end_dt = lo_dt + dt.timedelta(hours=3)
+                                h1_end_dt = lo_dt + dt.timedelta(hours=4)
                                 h2_win_start = dt.datetime.combine(c_dt.date(), dt.time(6, 30), tzinfo=UTC)
                                 h2_win_end = dt.datetime.combine(c_dt.date(), dt.time(17, 30), tzinfo=UTC)
                                 decision_cutoff = c_dt
-                                if lo_dt <= c_dt < h1_end_dt:
+                                if lo_dt <= c_dt <= h1_end_dt:
                                     decision_cutoff = min(decision_cutoff, lo_dt)
-                                if h2_win_start <= c_dt < h2_win_end:
+                                if h2_win_start <= c_dt <= h2_win_end:
                                     decision_cutoff = min(decision_cutoff, c_dt - dt.timedelta(minutes=30))
                                 if known_dt > decision_cutoff:
                                     row_pit_errors.append(

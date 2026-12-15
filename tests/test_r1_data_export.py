@@ -691,10 +691,12 @@ def _write_full_synthetic_dataset(
         if mode == "ticks"
         else "seq_idx,raw_ts_s,utc_ts_ms,utc_iso,server_offset_h,open,high,low,close,tick_volume,spread,real_volume"
     )
-    # Cover 00:00..21:59Z and 23:00..23:59Z (23 active hours/day, skipping 22:00Z rollover)
-    # so every NY 17:00 D1 session has open, close, and >=20 NY hours.
+    # Cover full 24/5 OANDA NY-close schedule:
+    # - Saturday (weekday==5): EMPTY_HOLIDAY
+    # - Sunday (weekday==6): opens 18:00 America/New_York (22:00Z EDT / 23:00Z EST)
+    # - Mon..Thu: 00:00Z..23:59Z excluding [17:00 NY, 18:00 NY) rollover
+    # - Friday: 00:00Z..17:00 NY close (21:00Z EDT / 22:00Z EST)
     step = step_override if step_override is not None else (1 if mode == "m1" else 5)
-    step_minutes = [m for m in range(0, 24 * 60, step) if m // 60 != 22]
     partitions: dict[str, dict] = {}
     cur = dt.date(2024, 7, 1)
     end = dt.date(2026, 1, 1)
@@ -703,7 +705,7 @@ def _write_full_synthetic_dataset(
         next_day = cur + dt.timedelta(days=1)
         start_utc = f"{part_id}T00:00:00Z"
         end_utc = f"{next_day.isoformat()}T00:00:00Z"
-        if cur.weekday() >= 5:
+        if cur.weekday() == 5:
             partitions[part_id] = {
                 "mode": mode,
                 "status": "EMPTY_HOLIDAY",
@@ -716,11 +718,21 @@ def _write_full_synthetic_dataset(
             rows = [header]
             seq = 0
             day_base = dt.datetime(cur.year, cur.month, cur.day, 0, 0, tzinfo=UTC)
-            for mins in step_minutes:
-                hr = mins // 60
-                if drop_h2_on == cur and 7 <= hr < 17:
-                    continue
+            rollover_start_utc = dt.datetime.combine(cur, dt.time(17, 0), tzinfo=val.NY_TZ).astimezone(UTC)
+            rollover_end_utc = dt.datetime.combine(cur, dt.time(18, 0), tzinfo=val.NY_TZ).astimezone(UTC)
+            for mins in range(0, 24 * 60, step):
                 row_dt = day_base + dt.timedelta(minutes=mins)
+                if cur.weekday() == 6:
+                    if row_dt < rollover_end_utc:
+                        continue
+                elif cur.weekday() == 4:
+                    if row_dt >= rollover_start_utc:
+                        continue
+                else:
+                    if rollover_start_utc <= row_dt < rollover_end_utc:
+                        continue
+                if drop_h2_on == cur and 7 <= row_dt.hour < 17:
+                    continue
                 rows.append(_format_csv_row(mode, seq, row_dt))
                 seq += 1
             csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -2246,3 +2258,67 @@ def test_r5_e2e_cli_synthetic_passes_and_broker_without_probe_fails_closed(tmp_p
     brk_rep = json.loads(out_brk_p.read_text(encoding="utf-8"))
     assert brk_rep["verdict"] == "DATA_PARTIAL"
     assert brk_rep["readiness_scope"] == "SYNTHETIC_OR_UNVERIFIED_PROVENANCE"
+
+
+def test_r6_f01_golden_vectors_ny_dst_sunday_session_early_close_and_partial_exclusion():
+    # 1. Summer EDT Tuesday (2024-07-02): 18:00 NY (07-01 22:00Z) .. 17:00 NY (07-02 21:00Z) -> 92 M15 bars
+    b_edt, partial_edt = val._expected_d1_m15_buckets(dt.date(2024, 7, 2))
+    assert partial_edt is False
+    assert len(b_edt) == 92
+    assert min(b_edt) == exp.datetime_to_utc_ms(dt.datetime(2024, 7, 1, 22, 0, tzinfo=UTC)) // 900_000
+    assert max(b_edt) == exp.datetime_to_utc_ms(dt.datetime(2024, 7, 2, 20, 45, tzinfo=UTC)) // 900_000
+
+    # 2. Winter EST Tuesday (2024-12-03): 18:00 NY (12-02 23:00Z) .. 17:00 NY (12-03 22:00Z) -> 92 M15 bars
+    b_est, partial_est = val._expected_d1_m15_buckets(dt.date(2024, 12, 3))
+    assert partial_est is False
+    assert len(b_est) == 92
+    assert min(b_est) == exp.datetime_to_utc_ms(dt.datetime(2024, 12, 2, 23, 0, tzinfo=UTC)) // 900_000
+    assert max(b_est) == exp.datetime_to_utc_ms(dt.datetime(2024, 12, 3, 21, 45, tzinfo=UTC)) // 900_000
+
+    # 3. Sunday session for Monday (2024-07-08 EDT): opens Sunday 18:00 NY (07-07 22:00Z), NOT 00:00Z Monday
+    b_mon, partial_mon = val._expected_d1_m15_buckets(dt.date(2024, 7, 8))
+    assert partial_mon is False
+    assert len(b_mon) == 92
+    assert min(b_mon) == exp.datetime_to_utc_ms(dt.datetime(2024, 7, 7, 22, 0, tzinfo=UTC)) // 900_000
+
+    # 4. Early close (2024-11-29 at 18:45Z)
+    b_ec, partial_ec = val._expected_d1_m15_buckets(dt.date(2024, 11, 29), early_close_utc_hhmm="18:45")
+    assert partial_ec is False
+    assert max(b_ec) == exp.datetime_to_utc_ms(dt.datetime(2024, 11, 29, 18, 30, tzinfo=UTC)) // 900_000
+
+    # 5. Partial boundary day (2024-07-01): Sunday open 06-30 22:00Z < 2024-07-01 00:00Z -> partial=True
+    b_part, is_partial = val._expected_d1_m15_buckets(dt.date(2024, 7, 1))
+    assert is_partial is True
+
+
+def test_r6_f02_calendar_pit_h1_w234_and_h2_closed_30min_boundaries(tmp_path: Path):
+    # Case A: Winter 2025-01-15 (LO=08:00Z), event at 11:30Z (inside H1 W=4 [08:00, 12:00])
+    # with known_at_utc = 08:30Z (> 08:00Z LO) must fail PIT!
+    # Case B: Event at 12:00Z (closed end of H1 W=4) with known_at_utc = 08:30Z must fail PIT!
+    # Case C: Event at 17:30Z (closed end of H2 +-30m [06:30, 17:30]) with known_at_utc = 17:15Z (> 17:00Z) must fail PIT!
+    for idx, (ev_time, ka_time) in enumerate([
+        ("2025-01-15T11:30:00Z", "2025-01-15T08:30:00Z"),
+        ("2025-01-15T12:00:00Z", "2025-01-15T08:30:00Z"),
+        ("2025-01-15T17:30:00Z", "2025-01-15T17:15:00Z"),
+    ]):
+        cal_csv = tmp_path / f"cal_{idx}.csv"
+        lines = ["event_id,occurrence_id,event_name,currency,importance,utc_iso,known_at_utc\n"]
+        for i in range(365):
+            c_dt = dt.datetime(2025, 1, 1, 0, 0, tzinfo=UTC) + dt.timedelta(days=i)
+            if c_dt.date() == dt.date(2025, 1, 15):
+                lines.append(f"{i},{i},Evt,USD,HIGH,{ev_time},{ka_time}\n")
+            else:
+                ka_dt = c_dt - dt.timedelta(days=1)
+                lines.append(f"{i},{i},Evt,USD,HIGH,{c_dt.strftime('%Y-%m-%dT%H:%M:%SZ')},{ka_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
+        cal_csv.write_text("".join(lines), encoding="utf-8")
+
+        d = tmp_path / f"ds_{idx}"
+        (d / "ticks").mkdir(parents=True, exist_ok=True)
+        (d / "ticks" / "manifest.json").write_text(json.dumps({"metadata": {}, "partitions": {}}), encoding="utf-8")
+        rep = val.validate_dataset(
+            d,
+            "ticks",
+            calendar_csv=cal_csv,
+            calendar_authority=_make_calendar_authority(cal_csv),
+        )
+        assert rep.calendar_status == "BLOCKED_DATA_AUTHORITY", f"Case {idx} ({ev_time}, {ka_time}) should fail PIT"
