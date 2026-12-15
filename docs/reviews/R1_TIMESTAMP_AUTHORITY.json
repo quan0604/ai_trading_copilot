@@ -1,0 +1,36 @@
+{
+  "task": "R1-DATA-003",
+  "status": "DRAFT_UNVERIFIED_HISTORICAL",
+  "symbol": "XAUUSD.sml",
+  "server": "OANDA_Global-Demo-1",
+  "observed_at_utc": "2026-12-15T08:59:37.845956+00:00",
+  "last_tick_epoch_as_utc": "2026-12-15T10:59:37.862000+00:00",
+  "observed_minus_tick_epoch_seconds": -7200.016,
+  "diagnostic_observation": {
+    "observed_utc": "2026-12-15T09:02:27.788457+00:00",
+    "last_tick_epoch_as_utc": "2026-12-15T11:02:27.061000+00:00",
+    "observed_minus_tick_epoch_seconds": -7199.273
+  },
+  "prior_documented_mapping": {
+    "name": "GD0_TZ_NY_CLOSE",
+    "reference": "../research/R1_DATA_MANIFEST.md",
+    "standard_offset_hours": 2,
+    "us_dst_offset_hours": 3,
+    "independently_verified_in_this_probe": false
+  },
+  "observations": [
+    "MT5 tick time_msc interpreted as Unix UTC was about two hours ahead of observed UTC.",
+    "Historical range responses were checked against their requested numeric epoch windows.",
+    "The live discrepancy does not establish historical offset, DST rules or API input semantics."
+  ],
+  "required_evidence": [
+    "Independent broker wall-clock and UTC observations with effective dates, including DST boundaries.",
+    "Reconcile Python API epoch values against those observations before any conversion.",
+    "Decision Owner review of the mapping and authority before export."
+  ],
+  "source_sha256": {
+    "R1_DATA_PROBE_SUMMARY.json": "3a5a11aee143810267b52ba816f9d8790b30eadd489b1dcf2ec41de7152e7d8f",
+    "R1_DATA_PROBE_DIAGNOSTICS.json": "ca39d1754a32b45ed2956de7859fd71328850b435844a8bf6fe9a406fbdecf54"
+  },
+  "approved_for_export": false
+}

@@ -1,0 +1,33 @@
+{
+  "task": "R1-DATA-003",
+  "authorization": "R1-DO-025",
+  "status": "BLOCKED_DATA_AUTHORITY",
+  "p01_tooling_acceptance": "RECORDED_UNDER_R1_DO_025",
+  "p01_qa_report": "R1-DATA-002-R11_QA_REPORT.md",
+  "base_sha": "45068e4a12ddb6450faf39737d37b9a1f29a36ad",
+  "dataset_id": "R1-DEV-XAUUSD-SML-2025",
+  "symbol": "XAUUSD.sml",
+  "server": "OANDA_Global-Demo-1",
+  "company": "OANDA Global Markets Limited",
+  "requested_start_utc": "2024-07-01T00:00:00+00:00",
+  "requested_end_utc": "2026-01-01T00:00:00+00:00",
+  "mode": "UNSELECTED",
+  "full_export_performed": false,
+  "partitions": [],
+  "evidence_sha256": {
+    "R1_DATA_PROBE_SUMMARY.json": "3a5a11aee143810267b52ba816f9d8790b30eadd489b1dcf2ec41de7152e7d8f",
+    "R1_DATA_PROBE_DIAGNOSTICS.json": "ca39d1754a32b45ed2956de7859fd71328850b435844a8bf6fe9a406fbdecf54",
+    "R1_DATA_003_COVERAGE_INVENTORY.json": "25d5ba0016c9e674be47acc3a5d870ba062d3b56f2cb5e5a7e381024c28b6f49",
+    "R1_TIMESTAMP_AUTHORITY.json": "40719c4d2b61bfde00ea08073577861c481217d5f411b6a0773142f712b710fc",
+    "R1_SESSION_EVIDENCE_DRAFT.json": "9e819a6ab631891c465d41a6a29c8fed085d65e52d9e0400c4c4ed8d169cc6a8"
+  },
+  "blockers": [
+    "Historical tick coverage is incomplete in sampled windows.",
+    "M1 availability not demonstrated and M1 authorization not granted.",
+    "Historical timestamp basis and session evidence require independent confirmation.",
+    "Approved calendar, historical cost and symbol authority inputs are incomplete.",
+    "Repository trust registries remain empty."
+  ],
+  "data_readiness": "DATA_PARTIAL",
+  "dev_holdout_opened": false
+}

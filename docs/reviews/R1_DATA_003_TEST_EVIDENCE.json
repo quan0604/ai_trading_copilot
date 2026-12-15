@@ -1,0 +1,11 @@
+{
+  "task": "R1-DATA-003",
+  "command": "python -u -B -m pytest -q -r xX -p no:cacheprovider --basetemp <isolated-temp> tests/",
+  "observed_at_utc": "2026-12-15T09:07:06.328541+00:00",
+  "exit_code": 0,
+  "elapsed_seconds": 230.55,
+  "summary": [
+    "182 passed in 230.05s (0:03:50)"
+  ],
+  "stderr_present": false
+}

@@ -1,0 +1,18 @@
+{
+  "task": "R1-DATA-003",
+  "status": "DRAFT_NO_VERIFIED_SESSION_EXCEPTIONS",
+  "symbol": "XAUUSD.sml",
+  "server": "OANDA_Global-Demo-1",
+  "requested_start_utc": "2024-07-01T00:00:00+00:00",
+  "requested_end_utc": "2026-01-01T00:00:00+00:00",
+  "observed_source": "MT5 read-only availability samples",
+  "sample_evidence": "R1_DATA_PROBE_SUMMARY.json",
+  "sample_evidence_sha256": "3a5a11aee143810267b52ba816f9d8790b30eadd489b1dcf2ec41de7152e7d8f",
+  "unverified": [
+    "Historical weekly trading hours and effective dates",
+    "Holidays and early closes",
+    "DST/session changes and exceptions"
+  ],
+  "required_evidence": "Independent broker session schedule and dated exceptions reviewed by the Decision Owner.",
+  "approved_for_export": false
+}

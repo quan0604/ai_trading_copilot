@@ -1,5 +1,24 @@
 # CHANGELOG — AI Trading Copilot
 
+## [R1-DATA-003] 2026-12-15 — Probe lịch sử broker P02
+
+Ghi nhận nghiệm thu tooling offline theo R1-DO-025. Bổ sung probe chỉ đọc, bằng chứng tổng hợp và manifest chưa xuất. Dừng ở BLOCKED_DATA_AUTHORITY do thiếu bằng chứng độ phủ, timestamp và authority hợp lệ.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `docs/reviews/R1-DATA-003_ACQUISITION_REPORT.md` | Mới | 198177ec5bb3e745872774ce602614b6358b627dd9e8ed7f5fd980c761e6b313 |
+| `docs/reviews/R1_DATA_003_ACQUISITION_MANIFEST.json` | Mới | 194e9595cb7a287779df3a89b87a2d077d497964c06fb767f5ba4d0ddcd76ccc |
+| `docs/reviews/R1_DATA_003_COVERAGE_INVENTORY.json` | Mới | 25d5ba0016c9e674be47acc3a5d870ba062d3b56f2cb5e5a7e381024c28b6f49 |
+| `docs/reviews/R1_DATA_003_TEST_EVIDENCE.json` | Mới | c6070fd8e5c015ce378b0cff06fcc35fb37e952cc719b954816c0020c2c06fb4 |
+| `docs/reviews/R1_DATA_PROBE_DIAGNOSTICS.json` | Mới | ca39d1754a32b45ed2956de7859fd71328850b435844a8bf6fe9a406fbdecf54 |
+| `docs/reviews/R1_DATA_PROBE_SUMMARY.json` | Mới | 3a5a11aee143810267b52ba816f9d8790b30eadd489b1dcf2ec41de7152e7d8f |
+| `docs/reviews/R1_SESSION_EVIDENCE_DRAFT.json` | Mới | 9e819a6ab631891c465d41a6a29c8fed085d65e52d9e0400c4c4ed8d169cc6a8 |
+| `docs/reviews/R1_TIMESTAMP_AUTHORITY.json` | Mới | 40719c4d2b61bfde00ea08073577861c481217d5f411b6a0773142f712b710fc |
+| `docs/superpowers/plans/2026-12-15-r1-data-003.md` | Mới | fa3e294f3d1f3c28c19e4c4f2a96bb48976b8685320437f12445ee7ab282e4b7 |
+| `tests/test_r1_historical_probe.py` | Mới | 9efbd1da4dceaa45d0e919c6400803429db26646d326c71154084d8c20715b45 |
+| `tools/r1_probe_historical_availability.py` | Mới | a09371e69437f033c04aec2843c31ba4f728ac4b05bca4dfad391b2a8d5e4a3a |
+| `CHANGELOG.md` | 7c11b5e0b804601d8d8e372f6488f4e8872122dfa454335edadaa16b7cf1ce6e | Xem commit |
+
 ## [R1-DATA-002-R11-QA-REPORT] 2026-12-15 — Bàn giao verdict P01
 
 Bàn giao báo cáo độc lập, ma trận P01 và giới hạn xác minh dữ liệu thật tại P02. Commit bằng chứng QA `7c2ae4d7ca5394880e168c5b3d28deef5977b9a4`.
