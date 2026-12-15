@@ -2,6 +2,15 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R10-QA-REPORT] 2026-12-15 — Bàn giao báo cáo độc lập
+
+Bàn giao verdict REMEDIATION_REQUIRED cho Decision Owner. P01 chờ quyết định.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `docs/reviews/R1-DATA-002-R10_QA_REPORT.md` | Mới | `196455700b7588bb47f99092c4658233186440b272965c9dbb27977f2ff2b8c7` |
+| `CHANGELOG.md` | `25ccf06b223c713a5633bd0fde7bf4f2c90193d38b01de7ccea4e6e70ea942a3` | Xem commit |
+
 ## [R1-DATA-002-R10-QA] 2026-12-15 — Bằng chứng kiểm toán đóng finding
 
 Theo R1-DO-022, kiểm bảy ca R9 và bổ sung đối chứng chọn mẫu spread. Verdict REMEDIATION_REQUIRED. Không sửa production hoặc authority.
