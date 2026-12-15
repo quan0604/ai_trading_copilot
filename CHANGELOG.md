@@ -2,6 +2,17 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R7-QA] 2026-12-15 — Bằng chứng tái kiểm toán
+
+Thêm test đối nghịch tại target `faecc3a` và bằng chứng regression `87 passed, 9 xfailed`. Các ca xfail ghi nhận lỗi đã tái hiện. Không đổi production hoặc authority.
+
+| File | SHA-256 trước | SHA-256 sau (LF) |
+|---|---|---|
+| `tests/test_r1_data_r7_independent_qa.py` | Mới | `68798146288b64f6890fa5cdeee41bd6d36a0db637a537146e37b12476c8d59e` |
+| `docs/reviews/R1-DATA-002-R7_QA_TEST_EVIDENCE.json` | Mới | `8fa74579a914bf2bdd7badee5da621866206125faa1b9dbb99a3b17b9cc3ecfd` |
+| `docs/superpowers/plans/2026-12-15-r1-data-002-r7-independent-qa.md` | Mới | `877c6796390524e7702bc21e41645358c0e65948508f7d5bf9101c62ecad4579` |
+| `CHANGELOG.md` | `6b351535d04d9a2c69e5cacb78706567ed1223d4a6d2c91e767c5812c42122bf` | Xem commit |
+
 ## [R1-DATA-002-R7] 2026-12-15 — Independent QA Findings Remediation (`QA-F01`..`QA-F07`)
 
 Base `10b3fecf58e77ed6c0fcfbfc442d5747f737d2b2`. Khắc phục toàn bộ 7 finding từ QA độc lập (`QA-F01`..`QA-F07`): ràng buộc schedule & early-close với session evidence (`QA-F01`), cô lập & chặn tick ngoài phiên làm nhiễm D1/M15 ATR (`QA-F02`), kiểm tra kỳ hiệu lực & identity trong evidence phí/spec (`QA-F03`), đối chiếu fetch/filter/written/readback trong validator (`QA-F04`), khóa trust boundary `REPO_TRUSTED_AUTHORITY_ROOT` (`docs/decisions`) & `REPO_APPROVED_BROKER_PROBE_SHA256S` (`QA-F05`), kiểm tra nguồn `spread_table_path` cho M1 (`QA-F06`), và bổ sung authority/session flags vào CLI exporter (`QA-F07`). Cả 8 ca `xfail(strict=True)` chuyển sang PASS; toàn bộ suite đạt `87 passed in 210.54s`.

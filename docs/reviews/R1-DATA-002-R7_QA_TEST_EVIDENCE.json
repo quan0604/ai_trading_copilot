@@ -1,0 +1,19 @@
+{
+  "task": "R1-DATA-002-R7-QA",
+  "command": "python -B -m pytest -q -r xX -p no:cacheprovider tests/",
+  "exit_code": 0,
+  "elapsed_seconds": 239.29,
+  "summary_lines": [
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_verified_early_close_still_requires_preclose_windows - R7-QA-F01: early-close exemption skips preclose coverage",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_historical_cost_evidence_requires_period_and_identity - R7-QA-F02: historical evidence may omit period and identity",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_contract_evidence_requires_all_spec_fields - R7-QA-F02: contract evidence may omit specification fields",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_missing_fetch_accounting_rejected - R7-QA-F03: missing fetch accounting accepted",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_invalid_filter_reasons_rejected - R7-QA-F03: negative and unknown filter reasons accepted",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_m1_decision_requires_repo_trust_boundary - R7-QA-F04: M1 decision accepts caller-controlled root",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_spread_requires_2026_source_and_actual_samples - R7-QA-F05: arbitrary spread period accepted",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_spread_counts_without_measurements_are_not_provenance - R7-QA-F05: spread counts alone are accepted",
+    "XFAIL tests/test_r1_data_r7_independent_qa.py::test_export_cli_rejects_unverified_holiday_before_writing - R7-QA-F06: exporter accepts unverified holiday and returns success",
+    "87 passed, 9 xfailed in 235.82s (0:03:55)"
+  ],
+  "stderr_note": "pytest temporary-directory cleanup PermissionError"
+}
