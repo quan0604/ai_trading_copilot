@@ -2,6 +2,15 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R8-QA-REPORT] 2026-12-15 — Bàn giao báo cáo độc lập
+
+Bàn giao verdict REMEDIATION_REQUIRED cho Decision Owner. Bốn finding còn mở để xem xét, P01 chưa nghiệm thu.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `docs/reviews/R1-DATA-002-R8_QA_REPORT.md` | Mới | `ef43626397a276f0eb0beef4f01ab2b8a71fbfce30edbfcc07bff35d49c424db` |
+| `CHANGELOG.md` | `bf149dbfd5e921f7223bc45119c4076339c7ee458b17bbe8ef9f33ee718dba6a` | Xem commit |
+
 ## [R1-DATA-002-R8-QA] 2026-12-15 — Bằng chứng tái kiểm toán
 
 Theo R1-DO-018, bổ sung test độc lập, kết quả regression và kiểm toàn vẹn tại candidate R8. Verdict REMEDIATION_REQUIRED. Không sửa production hoặc authority.
@@ -169,7 +178,7 @@ Base `3b6e962f809cf2669a9d137dea5d9bfcd8ec6a26`. Sửa timestamp/DST (`F08`), ph
 
 Base `5f865740afe0746d26d5a3651750f440cb8eefac`. Thêm kế hoạch, kiến trúc, catalog và rủi ro để điều phối từ remediation tới kết luận. Cập nhật điều hướng README và mapping roadmap. Giữ nguyên mã, authority, gates và quyền thực thi.
 
-Kiểm tra tài liệu bằng Python trên nội dung UTF-8 gồm liên kết local, cấu trúc và chu trình các đồ thị, 15 pha, 17 lớp, 28 rủi ro, 6 planning findings, 9 finding F08–F16, 40 ID khớp thứ tự `6 và ba hash baseline. Không chạy engine hoặc terminal. Hash cuối của CHANGELOG nằm trong báo cáo Git riêng để tránh tự tham chiếu.
+Kiểm tra tài liệu bằng Python trên nội dung UTF-8 gồm liên kết local, cấu trúc và chu trình các đồ thị, 15 pha, 17 lớp, 28 rủi ro, 6 planning findings, 9 finding F08–F16, 40 ID khớp thứ tự §6 và ba hash baseline. Không chạy engine hoặc terminal. Hash cuối của CHANGELOG nằm trong báo cáo Git riêng để tránh tự tham chiếu.
 
 | File | SHA-256 trước | SHA-256 sau |
 |---|---|---|
