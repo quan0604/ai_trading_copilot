@@ -478,3 +478,17 @@ SHA-256 dưới đây tính trên Git blob, trước và sau thay đổi. Không
 | docs/reviews/EXP-010-R2_TEST_EVIDENCE.md | Bằng chứng focused và full regression | Chưa có | aa35bd769f738e9f92bec1164fc7efb3c41195947b5635d605c2fbbe98570def |
 
 CHANGELOG.md ghi nhận mục bàn giao này. SHA-256 trước thay đổi là d412221c8c6695f6f124129b65e5dbe1faa60eb02a3dcb46f595cb296e1019b2. SHA-256 sau thay đổi có thể kiểm tra từ Git blob của commit bàn giao, vì nội dung file không thể chứa hash đầy đủ của chính nó.
+
+## [EXP-010-R2-QA] 2026-12-15 — Xác minh độc lập adapter
+
+Theo R1-DO-040, kiểm sáu finding R1 tại candidate `b46af25631eb4f5a52c6044148454784e95564dc`. Probe offline 30 tháng chạy được. Phát hiện hai vấn đề chặn về binding khi file bị thay giữa các lượt đọc và kiểm tra HTTP Content-Length. Verdict `REMEDIATION_REQUIRED`. Focused 30 passed, 1 skipped, 3 xfailed; full 212 passed, 1 skipped, 3 xfailed, exit 0. Chạy riêng ba probe lỗi với `--runxfail` trả exit 1. Không sửa implementation, protocol, P01/R1 tooling hoặc baseline, không mở EXP-020.
+
+SHA-256 tính trên Git blob với LF.
+
+| File | Lý do | Trước | Sau |
+|---|---|---|---|
+| `tests/test_exp010_r2_final_qa.py` | Probe đối kháng và 30 tháng tổng hợp | Chưa có | `78eb98a0880159236d443ee209d650a4073ac88a1dab9eb161aa07cd82491b47` |
+| `docs/reviews/EXP-010-R2_QA_REPORT.md` | Ma trận nghiệm thu và finding | Chưa có | `46d7853db1cf8cabb3b4ed9eea659e52ed5b7ad4111bbf586b1e1806866d8fb0` |
+| `docs/reviews/EXP-010-R2_QA_TEST_EVIDENCE.md` | Lệnh, exit code và cảnh báo | Chưa có | `494da918f9e7acb537b51440269218145482e8ccc6d4e76c2be9a4416077fc57` |
+
+SHA-256 của `CHANGELOG.md` trước thay đổi là `19743528a627925597d287bafbd974c219dcab054c15d6cc1e117b3fcced90f7`. Hash sau thay đổi có thể tính từ Git blob của commit bàn giao.
