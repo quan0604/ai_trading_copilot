@@ -1,3 +1,13 @@
+# [R1-EXP-001-R1] 2026-12-15 — Finalize HistData exploratory protocol
+
+Theo R1-DO-034, chốt acquisition window nguồn 2023-07..2025-12, warm-up tối thiểu 100 D1/200 M15 complete và prior `prevClose`; rút timezone còn hai crosswalk riêng, quy tắc DST/fold xác định; Bid-only OHLC, Decimal execution, planned R/gap handling và khác biệt broker-specific; lagged previous-source-month spread cost với Bid cố định; ma trận T0–T4 phân tầng tránh Cartesian explosion. Đồng bộ dependency map và acceptance. Chỉ cập nhật tài liệu exploratory; không acquire data, code/backtest, thay R1 hoặc xem strategy outcomes.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/research/exploratory/RESEARCH_PROTOCOL.md` | `8326659d09cbc1696303be34800612b681a4e7779cb548530c1c12e556f494cc` | `9fbf2ae84e10966fecc9b5c70b86d90847c65d7b6e24743c15c3334662b0b907` |
+| `docs/research/exploratory/IMPLEMENTATION_PLAN.md` | `e390cdbc3019399a46c5c50448049bf3bd22abd8289310f3064282d77a5f803b` | `2356c4f50fa385b01e6df913d3c61cd8e8a64e23f3a9116f05ee0b4419b87e7b` |
+| `CHANGELOG.md` | `874f0cb06d162e0263fee0108cf9c290a5f09267c459557217b2d7dd42fbe44e` | Xem commit |
+
 # [R1-EXP-001] 2026-12-15 — HistData exploratory research protocol
 
 Theo R1-DO-033, thiết kế chương trình exploratory riêng cho HistData XAUUSD ticks, tái sử dụng H1/H2 theo preregistration hiện hữu và xác định timezone/gap/cost/calendar sensitivities, dataset windows, metrics, acceptance, independent QA, roadmap cùng dependency map. Calendar hồi cứu được tách riêng và không tuyên bố PIT; giá/chi phí tính bằng quote-distance. Chỉ thay đổi tài liệu; không tải full dataset, chạy backtest, mở DEV/HOLDOUT, sửa preregistration/production tooling hoặc commit raw. Dừng tại `READY_FOR_REVIEW`.
