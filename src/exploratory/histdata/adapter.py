@@ -1,15 +1,35 @@
-"""Safe streaming HistData Generic ASCII Tick acquisition; timestamps remain raw."""
+"""HistData Generic ASCII tick validation. Source timestamps remain unchanged."""
 from __future__ import annotations
-import hashlib, json, os, re, tempfile, urllib.parse, urllib.request, zipfile
+
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import BinaryIO, Iterator
 
-PARSER_VERSION = "1.1.0"
+PARSER_VERSION = "1.2.0"
 SCHEMA_VERSION = "histdata-generic-ascii-tick-v1"
-class HistDataError(ValueError): pass
+MAX_TICKS_PER_TIMESTAMP = 100_000
+MAX_LINE_BYTES = 64 * 1024
+BLOCK_SIZE = 1024 * 1024
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+HOSTS = frozenset({"www.histdata.com", "histdata.com"})
+
+
+class HistDataError(ValueError):
+    pass
+
 
 @dataclass(frozen=True)
 class Tick:
@@ -20,133 +40,468 @@ class Tick:
     source_volume_raw: Decimal
     source_member: str
 
+
 @dataclass(frozen=True)
 class ArchiveManifest:
-    source_url: str; retrieved_utc: str; http_status: int; content_type: str
-    byte_count: int; archive_sha256: str; csv_member: str; csv_sha256: str
-    csv_uncompressed_bytes: int; status_member: str | None; status_sha256: str | None
-    parser_version: str; schema_version: str; source_month: str; row_count: int
-    first_raw_timestamp: str | None; last_raw_timestamp: str | None
-    invalid_rows: int; duplicate_rows: int; out_of_order_rows: int
+    source_url: str
+    final_url: str
+    redirect_urls: tuple[str, ...]
+    authority_refs: tuple[str, ...]
+    retrieved_utc: str
+    http_status: int
+    content_type: str
+    byte_count: int
+    archive_sha256: str
+    csv_member: str
+    csv_sha256: str
+    csv_uncompressed_bytes: int
+    status_member: str
+    status_uncompressed_bytes: int
+    status_sha256: str
+    parser_version: str
+    schema_version: str
+    source_month: str
+    row_count: int
+    first_raw_timestamp: str
+    last_raw_timestamp: str
+    invalid_rows: int
+    duplicate_rows: int
+    out_of_order_rows: int
+
+
+def _month(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value) or value[:4] == "0000":
+        raise HistDataError("expected source_month must be YYYY-MM")
+    return value
+
 
 def _safe_member(name: str) -> bool:
-    p=PurePosixPath(name)
-    return not p.is_absolute() and ".." not in p.parts and "\\" not in name and not re.match(r"^[A-Za-z]:",name)
+    p = PurePosixPath(name)
+    return bool(p.parts) and not p.is_absolute() and ".." not in p.parts and "\\" not in name and not re.match(r"^[A-Za-z]:", name)
+
 
 def _decimal(value: str, label: str, row: int) -> Decimal:
-    try: d=Decimal(value)
-    except InvalidOperation as e: raise HistDataError(f"row {row}: invalid {label}") from e
-    if not d.is_finite(): raise HistDataError(f"row {row}: non-finite {label}")
+    try:
+        d = Decimal(value)
+    except InvalidOperation as exc:
+        raise HistDataError(f"row {row}: invalid {label}") from exc
+    if not d.is_finite():
+        raise HistDataError(f"row {row}: non-finite {label}")
     return d
 
-def _iter_csv(stream: BinaryIO, member: str) -> Iterator[Tick]:
-    previous=None; previous_tick=None
-    for seq,raw in enumerate(stream,1):
-        try: line=raw.decode('ascii').strip()
-        except UnicodeDecodeError as e: raise HistDataError(f"row {seq}: non-ASCII data") from e
-        if not line: continue
-        parts=[p.strip() for p in line.split(',')]
-        if len(parts)!=4: raise HistDataError(f"row {seq}: expected four fields")
-        ts,bs,ask_s,vol_s=parts
-        if not re.fullmatch(r"\d{8} \d{9}",ts): raise HistDataError(f"row {seq}: timestamp must be YYYYMMDD HHMMSSNNN")
-        try: datetime.strptime(ts[:8]+ts[9:15],"%Y%m%d%H%M%S")
-        except ValueError as e: raise HistDataError(f"row {seq}: invalid source timestamp") from e
-        bid,ask,vol=(_decimal(bs,'Bid',seq),_decimal(ask_s,'Ask',seq),_decimal(vol_s,'Volume',seq))
-        if bid<=0 or ask<=0 or ask<bid: raise HistDataError(f"row {seq}: invalid Bid/Ask")
-        key=(ts,bs,ask_s,vol_s)
-        if previous is not None and ts<previous: raise HistDataError(f"row {seq}: out-of-order timestamp")
-        if key==previous_tick: raise HistDataError(f"row {seq}: duplicate tick")
-        previous=ts; previous_tick=key
-        yield Tick(ts,seq,bid,ask,vol,member)
 
-def parse_archive(path: str|Path) -> tuple[Iterator[Tick],dict]:
-    path=Path(path)
+def _iter_csv(stream: BinaryIO, member: str, month: str) -> Iterator[Tick]:
+    previous = None
+    seen = set()
+    seq = 0
+    count = 0
+    while raw := stream.readline(MAX_LINE_BYTES + 1):
+        seq += 1
+        if len(raw) > MAX_LINE_BYTES:
+            raise HistDataError(f"row {seq}: line exceeds size limit")
+        try:
+            line = raw.decode("ascii").strip()
+        except UnicodeDecodeError as exc:
+            raise HistDataError(f"row {seq}: non-ASCII data") from exc
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) != 4:
+            raise HistDataError(f"row {seq}: expected four fields")
+        ts, bs, ask_s, vol_s = parts
+        if not re.fullmatch(r"[0-9]{8} [0-9]{9}", ts):
+            raise HistDataError(f"row {seq}: timestamp must be YYYYMMDD HHMMSSNNN")
+        try:
+            datetime.strptime(ts[:8] + ts[9:15], "%Y%m%d%H%M%S")
+        except ValueError as exc:
+            raise HistDataError(f"row {seq}: invalid source timestamp") from exc
+        if ts[:6] != month.replace("-", ""):
+            raise HistDataError("tick timestamp outside expected source month")
+        bid, ask, vol = (_decimal(bs, "Bid", seq), _decimal(ask_s, "Ask", seq), _decimal(vol_s, "Volume", seq))
+        if bid <= 0 or ask <= 0 or ask < bid:
+            raise HistDataError(f"row {seq}: invalid Bid/Ask")
+        if previous is not None and ts < previous:
+            raise HistDataError(f"row {seq}: out-of-order timestamp")
+        if ts != previous:
+            seen.clear()
+        key = (bid, ask, vol)
+        if key in seen:
+            raise HistDataError(f"row {seq}: duplicate tick")
+        if len(seen) >= MAX_TICKS_PER_TIMESTAMP:
+            raise HistDataError(f"row {seq}: timestamp group exceeds memory limit")
+        seen.add(key)
+        previous = ts
+        count += 1
+        yield Tick(ts, seq, bid, ask, vol, member)
+    if count == 0:
+        raise HistDataError("empty tick archive")
+
+
+def _hash_stream(stream: BinaryIO) -> str:
+    digest = hashlib.sha256()
+    for block in iter(lambda: stream.read(BLOCK_SIZE), b""):
+        digest.update(block)
+    return digest.hexdigest()
+
+
+def parse_archive(path: str | Path, *, expected_source_month: str) -> tuple[Iterator[Tick], dict]:
+    month = _month(expected_source_month)
+    path = Path(path)
     try:
         with zipfile.ZipFile(path) as zf:
-            if zf.testzip(): raise HistDataError("ZIP CRC failure")
-            infos=zf.infolist()
-            if not infos or any(not _safe_member(i.filename) for i in infos): raise HistDataError("unsafe ZIP member path")
-            csvs=[i for i in infos if i.filename.lower().endswith('.csv')]
-            statuses=[i for i in infos if i.filename.lower().endswith('.txt')]
-            if len(csvs)!=1 or len(statuses)!=1: raise HistDataError("expected exactly one CSV and one status TXT")
-            ci=csvs[0]; name=PurePosixPath(ci.filename).name
-            m=re.fullmatch(r"DAT_ASCII_XAUUSD_T_(\d{6})\.csv",name,re.I)
-            if not m: raise HistDataError("unexpected HistData CSV member name")
-            if ci.file_size == 0: raise HistDataError("empty tick archive")
-            month=m.group(1)
-            if not 1<=int(month[4:])<=12: raise HistDataError("invalid source month")
-            status=statuses[0]
-            csv_hash=hashlib.sha256(); status_hash=hashlib.sha256(zf.read(status)).hexdigest()
+            if zf.testzip():
+                raise HistDataError("ZIP CRC failure")
+            infos = zf.infolist()
+            if not infos or any(not _safe_member(i.filename) for i in infos):
+                raise HistDataError("unsafe ZIP member path")
+            csvs = [i for i in infos if i.filename.lower().endswith(".csv")]
+            statuses = [i for i in infos if i.filename.lower().endswith(".txt")]
+            if len(csvs) != 1 or len(statuses) != 1:
+                raise HistDataError("expected exactly one CSV and one status TXT")
+            ci, status = csvs[0], statuses[0]
+            match = re.fullmatch(r"DAT_ASCII_XAUUSD_T_([0-9]{6})\.csv", PurePosixPath(ci.filename).name, re.I)
+            if not match:
+                raise HistDataError("unexpected HistData CSV member name")
+            if match.group(1) != month.replace("-", ""):
+                raise HistDataError("archive outside expected source month")
+            if ci.file_size == 0:
+                raise HistDataError("empty tick archive")
             with zf.open(ci) as stream:
-                for block in iter(lambda:stream.read(1024*1024),b''): csv_hash.update(block)
-            meta={"csv_member":ci.filename,"csv_sha256":csv_hash.hexdigest(),"csv_uncompressed_bytes":ci.file_size,
-                  "status_member":status.filename,"status_sha256":status_hash,"source_month":f"{month[:4]}-{month[4:]}","quality_counters":{"invalid_rows":0,"duplicate_rows":0,"out_of_order_rows":0}}
-            def iterator():
-                with zipfile.ZipFile(path) as z, z.open(ci) as stream:
-                    for tick in _iter_csv(stream,ci.filename):
-                        if tick.source_timestamp_text[:6]!=month: raise HistDataError("tick timestamp outside archive source month")
-                        yield tick
-            return iterator(),meta
-    except (zipfile.BadZipFile, OSError) as e: raise HistDataError("invalid or inaccessible ZIP archive") from e
+                csv_hash = _hash_stream(stream)
+            with zf.open(status) as stream:
+                status_hash = _hash_stream(stream)
+            meta = {"csv_member": ci.filename, "csv_sha256": csv_hash,
+                    "csv_uncompressed_bytes": ci.file_size, "status_member": status.filename,
+                    "status_sha256": status_hash, "status_uncompressed_bytes": status.file_size,
+                    "source_month": month,
+                    "quality_counters": {"invalid_rows": 0, "duplicate_rows": 0, "out_of_order_rows": 0}}
 
-def _histdata_url(url: str):
-    parsed=urllib.parse.urlparse(url)
-    if parsed.scheme!='https' or parsed.hostname not in {'www.histdata.com','histdata.com'}: raise HistDataError("URL must use HistData HTTPS host")
+        def iterator():
+            try:
+                with zipfile.ZipFile(path) as archive, archive.open(ci.filename) as stream:
+                    yield from _iter_csv(stream, ci.filename, month)
+            except (zipfile.BadZipFile, OSError) as exc:
+                raise HistDataError("invalid or inaccessible ZIP archive") from exc
 
-def download_archive(url: str,destination: str|Path,*,timeout:float=60,form_data:dict|None=None)->dict:
-    """POST optional free-flow form fields, validate ZIP, then atomically create a new file."""
-    _histdata_url(url); path=Path(destination).expanduser()
-    if path.suffix.lower()!='.zip': raise HistDataError("destination must be a .zip file")
-    path.parent.mkdir(parents=True,exist_ok=True)
-    parent=path.parent.resolve(strict=True); target=parent/path.name
-    if target.exists() or target.is_symlink(): raise HistDataError("destination already exists")
-    body=urllib.parse.urlencode(form_data or {}).encode() if form_data is not None else None
-    req=urllib.request.Request(url,data=body,headers={"User-Agent":"EXP-010 research adapter","Content-Type":"application/x-www-form-urlencoded"} if body is not None else {"User-Agent":"EXP-010 research adapter"},method='POST' if body is not None else 'GET')
-    tmp=None
+        return iterator(), meta
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise HistDataError("invalid or inaccessible ZIP archive") from exc
+
+
+def _histdata_url(url: str) -> str:
+    """Validate transport URLs and return a provenance URL without query secrets."""
+    if not isinstance(url, str):
+        raise HistDataError("URL must use an allowed HistData HTTPS host")
     try:
-        with urllib.request.urlopen(req,timeout=timeout) as resp:
-            if resp.status!=200: raise HistDataError(f"HTTP status {resp.status}")
-            content_type=resp.headers.get('Content-Type','')
-            fd,tmp=tempfile.mkstemp(prefix='.histdata-',suffix='.part',dir=parent)
-            h=hashlib.sha256(); count=0
-            with os.fdopen(fd,'wb') as out:
-                while True:
-                    block=resp.read(1024*1024)
-                    if not block: break
-                    out.write(block); h.update(block); count+=len(block)
-                out.flush(); os.fsync(out.fileno())
-        if count<4 or open(tmp,'rb').read(4)[:2]!=b'PK': raise HistDataError("HTTP body is not a ZIP archive")
-        ticks,meta=parse_archive(tmp)
-        # Validate complete stream before publishing destination.
-        for _ in ticks: pass
-        if content_type and 'zip' not in content_type.lower() and 'octet-stream' not in content_type.lower(): raise HistDataError("unexpected HTTP content type")
-        try: os.link(tmp,target)
-        except FileExistsError as e: raise HistDataError("destination appeared during download") from e
-        return {"source_url":url,"http_status":200,"content_type":content_type,"byte_count":count,"archive_sha256":h.hexdigest(),**meta}
+        parsed = urllib.parse.urlsplit(url)
+        valid = (isinstance(url, str) and not any(ord(c) <= 32 or ord(c) == 127 for c in url)
+                 and parsed.scheme == "https" and parsed.hostname in HOSTS
+                 and parsed.username is None and parsed.password is None
+                 and parsed.port in (None, 443) and not parsed.fragment)
+    except (ValueError, TypeError):
+        valid = False
+    if not valid:
+        raise HistDataError("URL must use an allowed HistData HTTPS host")
+    return urllib.parse.urlunsplit(("https", parsed.hostname, parsed.path or "/", "", ""))
+
+
+class _HistDataRedirects(urllib.request.HTTPRedirectHandler):
+    def __init__(self, initial_url: str):
+        super().__init__()
+        self.last_url = initial_url
+        self.provenance = [_histdata_url(initial_url)]
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        safe_url = _histdata_url(newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            self.last_url = redirected.full_url
+            self.provenance.append(safe_url)
+        return redirected
+
+
+def _open_histdata(req, timeout):
+    redirects = _HistDataRedirects(req.full_url)
+    opener = urllib.request.build_opener(redirects)
+    try:
+        response = opener.open(req, timeout=timeout)
+    except (urllib.error.URLError, OSError, ValueError):
+        raise HistDataError("HistData HTTP request failed") from None
+    try:
+        _histdata_url(response.geturl())
+        if response.geturl() != redirects.last_url:
+            raise HistDataError("unverified final response URL")
     except Exception:
+        response.close()
         raise
+    return response, tuple(redirects.provenance)
+
+
+def _authority_refs(value) -> tuple[str, ...]:
+    if (not isinstance(value, (list, tuple)) or not value
+            or any(not isinstance(v, str) or not v.strip() or v != v.strip() for v in value)
+            or len(set(value)) != len(value)):
+        raise HistDataError("authority_refs must contain unique nonempty references")
+    return tuple(value)
+
+
+def _is_reparse(path: Path) -> bool:
+    info = path.lstat()
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def _check_path(path: Path) -> None:
+    # Reject ambiguous Windows paths even when tests run on another OS.
+    raw = str(path)
+    win = PureWindowsPath(raw)
+    if (not path.is_absolute() or raw.startswith(("\\\\", "//", "\\?\\", "\\.\\"))
+            or ".." in path.parts or (os.name == "nt" and not win.drive)):
+        raise HistDataError("storage path must be an absolute local path without traversal")
+    parts = path.parts[1:]
+    for part in parts:
+        stem = part.split(".", 1)[0].rstrip(" ")
+        reserved = re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])", stem)
+        if (part.endswith((" ", ".")) or any(c in '<>:"|?*' or ord(c) < 32 for c in part)
+                or reserved):
+            raise HistDataError("unsafe Windows storage path")
+    for ancestor in reversed((path, *path.parents)):
+        try:
+            if _is_reparse(ancestor):
+                raise HistDataError("symlink or junction in storage path")
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise HistDataError("cannot inspect storage path") from exc
+
+
+def _repository_roots() -> tuple[Path, ...]:
+    # Include the main checkout and all registered worktrees of this repository.
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(REPOSITORY_ROOT), "worktree", "list", "--porcelain", "-z"],
+            check=True, capture_output=True,
+        )
+        roots = tuple(Path(os.fsdecode(item[9:])).resolve() for item in result.stdout.split(b"\0")
+                      if item.startswith(b"worktree "))
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HistDataError("cannot verify repository worktrees") from exc
+    if not roots or REPOSITORY_ROOT not in roots:
+        raise HistDataError("cannot verify repository worktrees")
+    return roots
+
+
+def _storage_target(destination: str | Path, external_storage_root: str | Path, suffix=".zip") -> tuple[Path, Path]:
+    root = Path(external_storage_root)
+    target = Path(destination)
+    _check_path(root)
+    _check_path(target)
+    if not root.is_dir() or target.suffix.lower() != suffix:
+        raise HistDataError("external storage root must exist and destination must have the required suffix")
+    root = root.resolve(strict=True)
+    target = target.resolve(strict=False)
+    for repo in _repository_roots():
+        if root == repo or root.is_relative_to(repo) or repo.is_relative_to(root):
+            raise HistDataError("external storage root overlaps repository")
+        if target.is_relative_to(repo):
+            raise HistDataError("destination overlaps repository")
+    if target == root or not target.is_relative_to(root):
+        raise HistDataError("destination must be inside external storage root")
+    return root, target
+
+
+def _provenance(record: dict) -> tuple[str, str, tuple[str, ...]]:
+    try:
+        source, final = record["source_url"], record["final_url"]
+        chain = record["redirect_urls"]
+        if not isinstance(chain, (tuple, list)) or not chain:
+            raise HistDataError("missing redirect provenance")
+        for url in (source, final, *chain):
+            if _histdata_url(url) != url:
+                raise HistDataError("provenance URL must be sanitized")
+        if chain[0] != source or chain[-1] != final:
+            raise HistDataError("redirect provenance mismatch")
+        return source, final, tuple(chain)
+    except (KeyError, TypeError) as exc:
+        raise HistDataError("missing URL provenance") from exc
+
+
+def download_archive(url: str, destination: str | Path, *, external_storage_root: str | Path,
+                     expected_source_month: str, authority_refs, timeout: float = 60,
+                     form_data: dict | None = None) -> dict:
+    """Validate a mocked or authorized response before no-overwrite publication."""
+    source = _histdata_url(url)
+    month = _month(expected_source_month)
+    refs = _authority_refs(authority_refs)
+    root, target = _storage_target(destination, external_storage_root)
+    if target.exists() or target.is_symlink():
+        raise HistDataError("destination already exists")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _storage_target(target, root)
+    body = urllib.parse.urlencode(form_data).encode() if form_data is not None else None
+    headers = {"User-Agent": "EXP-010 research adapter"}
+    if body is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    tmp = None
+    try:
+        response, chain = _open_histdata(req, timeout)
+        with response as resp:
+            final = _histdata_url(resp.geturl())
+            provenance = {"source_url": source, "final_url": final, "redirect_urls": chain}
+            _provenance(provenance)
+            if resp.status != 200:
+                raise HistDataError(f"HTTP status {resp.status}")
+            content_type = resp.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type not in {"application/zip", "application/x-zip-compressed", "application/octet-stream"}:
+                raise HistDataError("unexpected HTTP content type")
+            _storage_target(target, root)
+            fd, tmp = tempfile.mkstemp(prefix=".histdata-", suffix=".part", dir=target.parent)
+            digest = hashlib.sha256()
+            count = 0
+            with os.fdopen(fd, "wb") as out:
+                while block := resp.read(BLOCK_SIZE):
+                    out.write(block)
+                    digest.update(block)
+                    count += len(block)
+                out.flush()
+                os.fsync(out.fileno())
+        with open(tmp, "rb") as stream:
+            if stream.read(4) != b"PK\x03\x04":
+                raise HistDataError("HTTP body is not a ZIP archive")
+        ticks, meta = parse_archive(tmp, expected_source_month=month)
+        for _ in ticks:
+            pass
+        _storage_target(target, root)
+        try:
+            os.link(tmp, target)
+        except FileExistsError as exc:
+            raise HistDataError("destination appeared during download") from exc
+        return {**provenance, "authority_refs": refs, "http_status": 200, "content_type": content_type,
+                "byte_count": count, "archive_sha256": digest.hexdigest(), **meta}
     finally:
-        if tmp and os.path.exists(tmp): os.unlink(tmp)
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
 
-def validate_resume(previous:dict,current:dict)->None:
-    fields=("source_url","archive_sha256","csv_sha256","status_sha256","parser_version","schema_version","source_month","authority_refs")
-    missing=[f for f in fields if f not in previous or f not in current or previous[f] in (None,'') or current[f] in (None,'')]
-    differences=[f for f in fields if f in previous and f in current and previous[f]!=current[f]]
-    if missing or differences: raise HistDataError("resume conflict: "+", ".join(dict.fromkeys(missing+differences)))
 
-def build_manifest(path:str|Path,download:dict,retrieved_utc:str)->ArchiveManifest:
-    path=Path(path); ticks,meta=parse_archive(path); count=0; first=last=None
+def _retrieval_utc(value: str) -> str:
+    if not isinstance(value, str):
+        raise HistDataError("retrieved_utc must be an explicit UTC timestamp")
+    try:
+        parsed = datetime.fromisoformat(value)
+        offset = parsed.utcoffset()
+        if offset is None or offset.total_seconds() != 0:
+            raise ValueError
+    except ValueError as exc:
+        raise HistDataError("retrieved_utc must be an explicit UTC timestamp") from exc
+    return value
+
+
+def _manifest_dict(value: ArchiveManifest | dict) -> dict:
+    if isinstance(value, ArchiveManifest):
+        return asdict(value)
+    if not isinstance(value, dict):
+        raise HistDataError("manifest must be a mapping or ArchiveManifest")
+    return value
+
+
+def validate_resume(previous: ArchiveManifest | dict, current: ArchiveManifest | dict) -> None:
+    previous, current = _manifest_dict(previous), _manifest_dict(current)
+    # Build the current manifest from the on-disk archive before calling this function.
+    immutable = ("source_url", "final_url", "redirect_urls", "authority_refs", "http_status",
+                 "content_type", "archive_sha256",
+                 "byte_count", "csv_member", "csv_sha256", "csv_uncompressed_bytes", "status_member",
+                 "status_sha256", "status_uncompressed_bytes", "parser_version", "schema_version", "source_month", "row_count",
+                 "first_raw_timestamp", "last_raw_timestamp", "invalid_rows", "duplicate_rows", "out_of_order_rows")
+    for record in (previous, current):
+        missing = [k for k in immutable if k not in record or record[k] is None or record[k] == ""]
+        if missing:
+            raise HistDataError("resume conflict: " + ", ".join(missing))
+        if record["parser_version"] != PARSER_VERSION or record["schema_version"] != SCHEMA_VERSION:
+            raise HistDataError("resume conflict: parser_version or schema_version")
+        _retrieval_utc(record.get("retrieved_utc"))
+        _month(record["source_month"])
+        if (record["http_status"] != 200 or not isinstance(record["content_type"], str)
+                or record["content_type"] not in {
+                    "application/zip", "application/x-zip-compressed", "application/octet-stream"
+                }):
+            raise HistDataError("resume conflict: HTTP provenance")
+        _provenance(record)
+        _authority_refs(record["authority_refs"])
+        for key in ("archive_sha256", "csv_sha256", "status_sha256"):
+            if not isinstance(record[key], str) or not re.fullmatch(r"[0-9a-f]{64}", record[key]):
+                raise HistDataError("resume conflict: " + key)
+        for key in ("byte_count", "csv_uncompressed_bytes", "row_count"):
+            if type(record[key]) is not int or record[key] <= 0:
+                raise HistDataError("resume conflict: " + key)
+        if type(record["status_uncompressed_bytes"]) is not int or record["status_uncompressed_bytes"] < 0:
+            raise HistDataError("resume conflict: status_uncompressed_bytes")
+        for key in ("invalid_rows", "duplicate_rows", "out_of_order_rows"):
+            if type(record[key]) is not int or record[key] != 0:
+                raise HistDataError("resume conflict: " + key)
+    def comparable(record, key):
+        if key == "authority_refs":
+            return _authority_refs(record[key])
+        if key == "redirect_urls":
+            return tuple(record[key])
+        return record[key]
+    differences = [k for k in immutable if comparable(previous, k) != comparable(current, k)]
+    if differences:
+        raise HistDataError("resume conflict: " + ", ".join(differences))
+
+
+def build_manifest(path: str | Path, download: dict, retrieved_utc: str, *,
+                   expected_source_month: str) -> ArchiveManifest:
+    month = _month(expected_source_month)
+    _retrieval_utc(retrieved_utc)
+    source, final, chain = _provenance(download)
+    refs = _authority_refs(download.get("authority_refs"))
+    if download.get("source_month") != month:
+        raise HistDataError("download source_month mismatch")
+    path = Path(path)
+    ticks, meta = parse_archive(path, expected_source_month=month)
+    count = 0
+    first = last = None
     for tick in ticks:
-        count+=1
-        if first is None:first=tick.source_timestamp_text
-        last=tick.source_timestamp_text
-    digest=hashlib.sha256()
-    with path.open('rb') as f:
-        for block in iter(lambda:f.read(1024*1024),b''):digest.update(block)
-    sha=digest.hexdigest()
-    if sha!=download.get('archive_sha256') or path.stat().st_size!=download.get('byte_count'):
+        count += 1
+        if first is None:
+            first = tick.source_timestamp_text
+        last = tick.source_timestamp_text
+    with path.open("rb") as stream:
+        digest = _hash_stream(stream)
+    if digest != download.get("archive_sha256") or path.stat().st_size != download.get("byte_count"):
         raise HistDataError("download/archive hash or byte-count mismatch")
-    return ArchiveManifest(download['source_url'],retrieved_utc,int(download['http_status']),download['content_type'],path.stat().st_size,sha,meta['csv_member'],meta['csv_sha256'],meta['csv_uncompressed_bytes'],meta['status_member'],meta['status_sha256'],PARSER_VERSION,SCHEMA_VERSION,meta['source_month'],count,first,last,0,0,0)
+    for key in ("csv_member", "csv_sha256", "csv_uncompressed_bytes", "status_member",
+                "status_uncompressed_bytes", "status_sha256"):
+        if download.get(key) != meta[key]:
+            raise HistDataError("download/archive member mismatch: " + key)
+    if (download.get("http_status") != 200 or not isinstance(download.get("content_type"), str)
+            or download["content_type"] not in {
+                "application/zip", "application/x-zip-compressed", "application/octet-stream"
+            }):
+        raise HistDataError("invalid HTTP provenance")
+    return ArchiveManifest(source, final, chain, refs, retrieved_utc, 200, download["content_type"],
+                           path.stat().st_size, digest, meta["csv_member"], meta["csv_sha256"],
+                           meta["csv_uncompressed_bytes"], meta["status_member"],
+                           meta["status_uncompressed_bytes"], meta["status_sha256"],
+                           PARSER_VERSION, SCHEMA_VERSION, month, count, first, last, 0, 0, 0)
 
-def write_manifest(manifest:ArchiveManifest,path:str|Path)->None:
-    Path(path).write_text(json.dumps(asdict(manifest),indent=2,sort_keys=True)+'\n',encoding='utf-8')
+
+def write_manifest(manifest: ArchiveManifest, path: str | Path, *, external_storage_root: str | Path) -> None:
+    root, target = _storage_target(path, external_storage_root, ".json")
+    if target.exists():
+        raise HistDataError("destination already exists")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _storage_target(target, root, ".json")
+    fd, tmp = tempfile.mkstemp(prefix=".histdata-", suffix=".part", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as out:
+            out.write(json.dumps(asdict(manifest), indent=2, sort_keys=True) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        _storage_target(target, root, ".json")
+        try:
+            os.link(tmp, target)
+        except FileExistsError as exc:
+            raise HistDataError("destination appeared during write") from exc
+    finally:
+        os.unlink(tmp)

@@ -462,3 +462,19 @@ Rà soát lại tại Windows/Python 3.13.1 với pytest 8.3.4. Cập nhật evi
 | `tests/test_exp010_r1_independent_qa.py` | Skip rõ ràng khi Windows không cấp quyền symlink; thêm probe arbitrary destination |
 | `docs/reviews/EXP-010-R1_QA_REPORT.md` | Ghi lại findings/evidence trên môi trường Windows |
 | `CHANGELOG.md` | Cập nhật kết quả kiểm chứng và giới hạn môi trường |
+
+## [EXP-010-R2] 2026-12-15 — HistData Adapter Integrity
+
+Theo R1-DO-039, xử lý sáu finding QA. Focused 19 passed, 1 skipped. Full regression 201 passed, 1 skipped. Skip do quyền symbolic link Windows. Pytest có lỗi cleanup khi thoát, exit code 0.
+
+SHA-256 dưới đây tính trên Git blob, trước và sau thay đổi. Không thay đổi protocol khóa, P01/R1 tooling hoặc baseline.
+
+| File | Lý do | Trước | Sau |
+|---|---|---|---|
+| src/exploratory/histdata/adapter.py | Khắc phục sáu finding, khóa provenance và external storage | 2ba7e1589989c16d6932b18f087b70fb23a2ea3d0a53bd77ffcdaef597f7651a | 9292dc4d3f893507b860c8a55e95cdbf8306b3e1f2c2f999381c1bc1ac6d5a81 |
+| tests/test_exp010_histdata.py | Kiểm tra hợp đồng và manifest | b36bd159bcd53fc647dd023a436a7414a82b2ecf64d8100180f8382f3cad778d | 77ffa5102f8c30350b7d0b7d7109be01ab336550da9cbdba323b02494416761b |
+| tests/test_exp010_r1_independent_qa.py | Chuyển probe thành regression và bổ sung kiểm thử đối kháng | b2b5297d7c3e7177a56c317c3edd975705ad4dc9057327f5fabfc880c64efc02 | 964bd8881e8517a727dfc7661c1fd428f63a9f7c1ad4b967441fae8d3f063f65 |
+| docs/reviews/EXP-010-R2_REMEDIATION_REPORT.md | Báo cáo khắc phục | Chưa có | b1612081b11155eb1bc840d8770ffbbb02b4c847b53191f695a31e5326584d9e |
+| docs/reviews/EXP-010-R2_TEST_EVIDENCE.md | Bằng chứng focused và full regression | Chưa có | aa35bd769f738e9f92bec1164fc7efb3c41195947b5635d605c2fbbe98570def |
+
+CHANGELOG.md ghi nhận mục bàn giao này. SHA-256 trước thay đổi là d412221c8c6695f6f124129b65e5dbe1faa60eb02a3dcb46f595cb296e1019b2. SHA-256 sau thay đổi có thể kiểm tra từ Git blob của commit bàn giao, vì nội dung file không thể chứa hash đầy đủ của chính nó.
