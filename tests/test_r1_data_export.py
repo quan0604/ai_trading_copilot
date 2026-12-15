@@ -664,7 +664,7 @@ def _make_session_authority(root: Path | None = None, **overrides: Any) -> dict[
     ev_path = "session_evidence.json"
     if root is not None:
         ev_file = root / ev_path
-        ev_file.write_text(json.dumps({"source": "OANDA_Global-Demo-1_SPEC", "holidays": []}), encoding="utf-8")
+        ev_file.write_text(json.dumps({"source": "OANDA_Global-Demo-1_SPEC", "verified_holidays": []}), encoding="utf-8")
         sha = exp.sha256_file(ev_file)
     sess: dict[str, Any] = {
         "source": "OANDA_Global-Demo-1_SPEC",
@@ -691,10 +691,10 @@ def _write_full_synthetic_dataset(
         if mode == "ticks"
         else "seq_idx,raw_ts_s,utc_ts_ms,utc_iso,server_offset_h,open,high,low,close,tick_volume,spread,real_volume"
     )
-    # For ticks: 5-minute grid from 00:00Z to 20:55Z (252 rows/weekday).
-    # For m1: 1-minute grid from 00:00Z to 20:59Z (1260 rows/weekday) for full M1 completeness.
+    # Cover 00:00..21:59Z and 23:00..23:59Z (23 active hours/day, skipping 22:00Z rollover)
+    # so every NY 17:00 D1 session has open, close, and >=20 NY hours.
     step = step_override if step_override is not None else (1 if mode == "m1" else 5)
-    step_minutes = list(range(0, 21 * 60, step))
+    step_minutes = [m for m in range(0, 24 * 60, step) if m // 60 != 22]
     partitions: dict[str, dict] = {}
     cur = dt.date(2024, 7, 1)
     end = dt.date(2026, 1, 1)
@@ -753,8 +753,17 @@ def _write_full_synthetic_dataset(
         },
         "partitions": partitions,
     }
-    (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     cal_csv = _write_250d_usd_calendar(root / "cal.csv")
+    sess_a = _make_session_authority(root)
+    spec_a = _make_symbol_spec_authority(root)
+    cost_a = _make_cost_authority(root, trusted_root=root.parent / f"{root.name}_trusted")
+    manifest["metadata"]["authority_refs"] = {
+        "session_sha256": sess_a["sha256"],
+        "calendar_sha256": exp.sha256_file(cal_csv),
+        "cost_sha256": cost_a["sha256"],
+        "symbol_spec_sha256": spec_a["sha256"],
+    }
+    (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return root, cal_csv
 
 
@@ -824,20 +833,23 @@ def test_f11_rejects_sparse_12_month_and_sparse_warmup_mocks(tmp_path: Path):
 @pytest.mark.parametrize(
     "mode,expected_verdict",
     [
-        ("ticks", "DATA_READY_REAL_TICKS"),
-        ("m1", "DATA_READY_M1_FALLBACK"),
+        ("ticks", "SYNTHETIC_VALIDATED_TICKS"),
+        ("m1", "SYNTHETIC_VALIDATED_M1"),
     ],
 )
 def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode: str, expected_verdict: str):
     data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / mode, mode)
+    trusted_root = tmp_path / f"{mode}_trusted"
     rep = val.validate_dataset(
         data_dir,
         mode,
         calendar_csv=cal_csv,
         calendar_authority=_make_calendar_authority(cal_csv),
         session_authority=_make_session_authority(data_dir),
-        cost_authority=_make_cost_authority(data_dir),
+        cost_authority=_make_cost_authority(data_dir, trusted_root=trusted_root),
         symbol_spec_authority=_make_symbol_spec_authority(data_dir),
+        trusted_authority_root=trusted_root,
+        validation_mode="synthetic",
     )
     assert rep.missing_partitions == 0
     assert rep.extra_partitions == 0
@@ -849,7 +861,7 @@ def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode:
     assert rep.warmup_atr_d1_seed is not None and rep.warmup_atr_d1_seed > 0
     assert rep.warmup_atr_m15_seed is not None and rep.warmup_atr_m15_seed > 0
     assert rep.warmup_ok is True
-    assert rep.readiness_scope == "SYNTHETIC_OR_UNVERIFIED_PROVENANCE"
+    assert rep.readiness_scope == "SYNTHETIC_ONLY"
     assert rep.verdict == expected_verdict
 
 
@@ -972,11 +984,14 @@ def test_f12_calendar_pit_authority_rejects_eur_low_and_hash_mismatch(tmp_path: 
         )
     usd_363.write_text("\n".join(lines_363) + "\n", encoding="utf-8")
 
+    no_ev_file = tmp_path / "no_event_ev.json"
+    no_ev_file.write_text(json.dumps({"verified_no_event_days": ["2025-01-01", "2025-12-30", "2025-12-31"]}), encoding="utf-8")
     auth_ok = _make_calendar_authority(
         usd_363,
         verified_no_event_days=["2025-01-01", "2025-12-30", "2025-12-31"],
     )
-    auth_ok["no_event_evidence_sha256"] = "e" * 64
+    auth_ok["no_event_evidence_path"] = "no_event_ev.json"
+    auth_ok["no_event_evidence_sha256"] = exp.sha256_file(no_ev_file)
     rep_ok = val.validate_dataset(
         tmp_path,
         "m1",
@@ -1016,16 +1031,18 @@ def _make_symbol_spec_authority(root: Path | None = None, **overrides: Any) -> d
     return spec
 
 
-def _make_cost_authority(root: Path | None = None, **overrides: Any) -> dict[str, Any]:
+def _make_cost_authority(root: Path | None = None, *, trusted_root: Path | None = None, **overrides: Any) -> dict[str, Any]:
     sha = "d" * 64
     ev_path = "cost_evidence.json"
     do_sha = "e" * 64
     do_path = "do_m1_decision.json"
     if root is not None:
         ev_file = root / ev_path
-        ev_file.write_text(json.dumps({"commission_usd": 0.0, "fee_usd": 0.0}), encoding="utf-8")
+        ev_file.write_text(json.dumps({"commission_usd": 0.0, "fee_usd": 0.0, "swap_long": -6.51, "swap_short": 2.98}), encoding="utf-8")
         sha = exp.sha256_file(ev_file)
-        do_file = root / do_path
+    if trusted_root is not None:
+        trusted_root.mkdir(parents=True, exist_ok=True)
+        do_file = trusted_root / do_path
         do_file.write_text(json.dumps({"decision_id": "R1-DO-M1-TEST", "m1_fallback_authorized": True, "symbol": exp.EXPECTED_SYMBOL}), encoding="utf-8")
         do_sha = exp.sha256_file(do_file)
     cost: dict[str, Any] = {
@@ -1110,21 +1127,24 @@ def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insuf
     assert "SPREAD_DATA_INSUFFICIENT" in rep_low_spread.authority_errors
     assert rep_low_spread.verdict != "DATA_READY_M1_FALLBACK"
 
-    # 4. >= 30 samples on all active hours (0..21, 23) passes
+    # 4. >= 30 samples on all active hours (0..21, 23) passes synthetic validation
+    trusted_root = tmp_path / "m1_full_trusted"
     rep_ok = val.validate_dataset(
         data_dir,
         "m1",
         calendar_csv=cal_csv,
         calendar_authority=cal_auth,
         session_authority=_make_session_authority(data_dir),
-        cost_authority=_make_cost_authority(data_dir),
+        cost_authority=_make_cost_authority(data_dir, trusted_root=trusted_root),
         symbol_spec_authority=_make_symbol_spec_authority(data_dir),
+        trusted_authority_root=trusted_root,
+        validation_mode="synthetic",
     )
     assert rep_ok.cost_authority_ok is True
     assert rep_ok.symbol_spec_ok is True
     assert rep_ok.m1_spread_ok is True
     assert rep_ok.authority_errors == []
-    assert rep_ok.verdict == "DATA_READY_M1_FALLBACK"
+    assert rep_ok.verdict == "SYNTHETIC_VALIDATED_M1"
 
 
 def test_f14_row_count_mismatch_rejected_even_with_valid_sha(tmp_path: Path):
@@ -1819,7 +1839,7 @@ def test_r3_f04_authority_hashes_verified_against_evidence_files_and_do_decision
         "m1",
         base_dir=tmp_path,
     )
-    assert ok_m1 is False and any("do_decision" in e for e in errs_m1)
+    assert ok_m1 is False and any("do_decision" in e or "trusted" in e for e in errs_m1)
 
 
 def test_r3_f05_mql5_calendar_fails_closed_on_unresolved_dst_ambiguity():
@@ -1857,3 +1877,151 @@ def test_r3_f06_binds_requested_bounds_authority_refs_and_readiness_scope(tmp_pa
     assert rep.manifest_ok is False
     assert any("requested_start_utc" in e or "authority_refs" in e for e in rep.manifest_errors + rep.coverage_errors)
     assert rep.readiness_scope == "SYNTHETIC_OR_UNVERIFIED_PROVENANCE"
+
+
+def test_r4_f01_synthetic_cannot_self_declare_broker_provenance(tmp_path: Path):
+    # Adversarial: self-declaring provenance_tier="BROKER_REAL" on synthetic JSONs must NOT
+    # elevate readiness_scope to BROKER_EVIDENCE_VERIFIED or return DATA_READY_REAL_TICKS.
+    data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / "adv_ticks", "ticks")
+    cal_auth = _make_calendar_authority(cal_csv)
+    cal_auth["provenance_tier"] = "BROKER_REAL"
+    sess_auth = _make_session_authority(data_dir)
+    sess_auth["provenance_tier"] = "BROKER_REAL"
+    cost_auth = _make_cost_authority(data_dir)
+    cost_auth["provenance_tier"] = "BROKER_REAL"
+    spec_auth = _make_symbol_spec_authority(data_dir)
+    spec_auth["provenance_tier"] = "BROKER_REAL"
+
+    rep = val.validate_dataset(
+        data_dir,
+        "ticks",
+        calendar_csv=cal_csv,
+        calendar_authority=cal_auth,
+        session_authority=sess_auth,
+        cost_authority=cost_auth,
+        symbol_spec_authority=spec_auth,
+    )
+    assert rep.readiness_scope != "BROKER_EVIDENCE_VERIFIED"
+    assert rep.verdict != "DATA_READY_REAL_TICKS"
+
+
+def test_r4_f02_calendar_no_event_requires_real_evidence_file_and_content(tmp_path: Path):
+    cal_csv = tmp_path / "cal.csv"
+    lines = ["event_id,occurrence_id,event_name,currency,importance,utc_iso,known_at_utc\n"]
+    for i in range(363):
+        c_dt = dt.datetime(2025, 1, 1, 13, 30, tzinfo=UTC) + dt.timedelta(days=i)
+        ka_dt = c_dt - dt.timedelta(days=1)
+        lines.append(f"{i},{i},Evt,USD,HIGH,{c_dt.strftime('%Y-%m-%dT%H:%M:%SZ')},{ka_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
+    cal_csv.write_text("".join(lines), encoding="utf-8")
+
+    # Dummy no_event_evidence_sha256 without no_event_evidence_path & content match must fail
+    ok, _, errs = val._verify_calendar_authority(
+        {
+            "calendar_sha256": exp.sha256_file(cal_csv),
+            "point_in_time_verified": True,
+            "pit_method": "PRE_RELEASE_SCHEDULE",
+            "source": "mt5_cal",
+            "known_at_utc": "2024-12-31T23:59:59Z",
+            "verified_no_event_days": ["2025-12-30", "2025-12-31"],
+            "no_event_evidence_sha256": "e" * 64,
+        },
+        cal_csv,
+        set(),
+        base_dir=tmp_path,
+    )
+    assert ok is False and any("no_event_evidence_path" in e for e in errs)
+
+
+def test_r4_f03_d1_completeness_checks_ny_session_boundaries_not_12h_heuristic(tmp_path: Path):
+    # A D1 bar with 12 middle hours (e.g. 05:00..16:00 UTC) but missing NY session open/close
+    # boundaries must NOT be marked complete even though len(hours) >= 12!
+    d = tmp_path / "d1_bound"
+    part_dir = d / "ticks"
+    part_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = part_dir / "2024-12-30.csv"
+    rows = ["seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags"]
+    seq = 0
+    for hr in range(5, 18):  # 13 hours (05:00..17:00Z), missing 23:00Z prev / 21:00Z close (16:00 NY)
+        for m in (0, 15, 30, 45):
+            rows.append(_format_csv_row("ticks", seq, dt.datetime(2024, 12, 30, hr, m, tzinfo=UTC)))
+            seq += 1
+    csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    manifest = {
+        "metadata": {
+            "dataset_id": exp.DATASET_ID,
+            "mode": "ticks",
+            "requested_start_utc": "2024-07-01T00:00:00Z",
+            "requested_end_utc": "2026-01-01T00:00:00Z",
+            "timestamp_basis": exp.TIMESTAMP_BASIS,
+            "timezone_authority": exp.TIMEZONE_AUTHORITY,
+            "tz_mapping_hash": exp.TZ_MAPPING_HASH,
+            "symbol_spec": {"symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER, "company": exp.EXPECTED_COMPANY, "currency": exp.EXPECTED_CURRENCY},
+            "authority_refs": {"session_sha256": "a" * 64, "calendar_sha256": "a" * 64, "cost_sha256": "a" * 64, "symbol_spec_sha256": "a" * 64},
+        },
+        "partitions": {
+            "2024-12-30": {
+                "mode": "ticks",
+                "status": "VERIFIED",
+                "relative_path": "ticks/2024-12-30.csv",
+                "sha256": exp.sha256_file(csv_path),
+                "start_utc": "2024-12-30T00:00:00Z",
+                "end_utc": "2024-12-31T00:00:00Z",
+                "row_count": seq,
+            }
+        },
+    }
+    (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    rep = val.validate_dataset(d, "ticks")
+    assert any("2024-12-30" in e for e in rep.coverage_errors)
+
+
+def test_r4_f04_m1_rejects_self_authored_do_decision_inside_dataset_dir(tmp_path: Path):
+    ev_file = tmp_path / "cost_ev.json"
+    ev_file.write_text(json.dumps({"commission_usd": 0.0, "fee_usd": 0.0, "swap_long": -6.51, "swap_short": 2.98}), encoding="utf-8")
+    # Self-authored DO decision inside data_dir (tmp_path) MUST be rejected!
+    do_file = tmp_path / "do_m1_decision.json"
+    do_file.write_text(json.dumps({"decision_id": "FAKE-DO", "m1_fallback_authorized": True, "symbol": exp.EXPECTED_SYMBOL}), encoding="utf-8")
+    ok_m1, _, errs_m1 = val._verify_cost_authority(
+        {
+            "period": "2025",
+            "source": "OANDA_COST",
+            "evidence_path": "cost_ev.json",
+            "sha256": exp.sha256_file(ev_file),
+            "effective_from_utc": "2025-01-01T00:00:00Z",
+            "effective_to_utc": "2026-01-01T00:00:00Z",
+            "commission_usd": 0.0,
+            "fee_usd": 0.0,
+            "swap_long": -6.51,
+            "swap_short": 2.98,
+            "verified": True,
+            "m1_fallback_authorized": True,
+            "m1_authorization_ref": "FAKE-DO",
+            "do_decision_path": "do_m1_decision.json",
+            "do_decision_sha256": exp.sha256_file(do_file),
+            "hourly_spread_samples": {str(h): 30 for h in (*range(0, 22), 23)},
+        },
+        "m1",
+        base_dir=tmp_path,
+    )
+    assert ok_m1 is False and any("trusted" in e.lower() or "self-authored" in e.lower() or "outside" in e.lower() for e in errs_m1)
+
+
+def test_r4_f05_requires_authority_refs_and_evidence_content_match(tmp_path: Path):
+    # Valid sha256 of an evidence file whose CONTENTS do not match claimed authority values must fail!
+    ev_file = tmp_path / "bad_spec.json"
+    ev_file.write_text(json.dumps({"symbol": "EURUSD", "contract_size": 100000.0}), encoding="utf-8")
+    ok_spec, errs_spec = val._verify_symbol_spec_authority(
+        {
+            "period": "2025",
+            "source": "OANDA_SPEC",
+            "evidence_path": "bad_spec.json",
+            "sha256": exp.sha256_file(ev_file),
+            "effective_from_utc": "2025-01-01T00:00:00Z",
+            "effective_to_utc": "2026-01-01T00:00:00Z",
+            "symbol": exp.EXPECTED_SYMBOL,
+            "currency": "USD",
+            **exp.EXPECTED_SYMBOL_SPEC,
+        },
+        base_dir=tmp_path,
+    )
+    assert ok_spec is False and any("content" in e.lower() or "mismatch" in e.lower() for e in errs_spec)

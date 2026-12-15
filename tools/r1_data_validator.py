@@ -185,6 +185,8 @@ def _verify_calendar_authority(
     calendar_authority: Any,
     calendar_csv: Path,
     usd_cal_days: set[dt.date],
+    *,
+    base_dir: Path | None = None,
 ) -> tuple[bool, int, list[str]]:
     """Verify Calendar Point-in-Time authority manifest and explicit verified no-event dates."""
     if calendar_authority is None:
@@ -242,9 +244,23 @@ def _verify_calendar_authority(
         usd_day_strs = {d.isoformat() for d in usd_cal_days}
         verified_no_event_days = len(valid_no_event_dates - usd_day_strs)
         if verified_no_event_days > 0:
-            no_ev_sha = calendar_authority.get("no_event_evidence_sha256")
-            if not isinstance(no_ev_sha, str) or len(no_ev_sha.strip()) != 64:
-                errs.append("Calendar authority missing no_event_evidence_sha256 for verified_no_event_days")
+            no_ev_errs = _verify_evidence_file_hash(
+                calendar_authority,
+                sha_keys=("no_event_evidence_sha256",),
+                path_key="no_event_evidence_path",
+                name="calendar_no_event",
+                base_dir=base_dir,
+            )
+            errs.extend(no_ev_errs)
+            if not no_ev_errs and isinstance(calendar_authority.get("no_event_evidence_path"), str):
+                ev_data, c_errs = _load_json_evidence(
+                    calendar_authority["no_event_evidence_path"], base_dir, "calendar_no_event"
+                )
+                errs.extend(c_errs)
+                if ev_data is not None:
+                    ev_dates = ev_data.get("verified_no_event_days", ev_data.get("dates"))
+                    if not isinstance(ev_dates, list) or not (valid_no_event_dates <= {str(x) for x in ev_dates}):
+                        errs.append("calendar_no_event evidence content does not cover claimed verified_no_event_days")
 
     return len(errs) == 0, verified_no_event_days, errs
 
@@ -295,7 +311,8 @@ def _verify_symbol_spec_authority(
         return False, ["Invalid symbol_spec_authority: expected JSON object"]
 
     errs: list[str] = []
-    errs.extend(_verify_effective_period_and_provenance(symbol_spec_authority, "symbol_spec_authority", base_dir=base_dir))
+    hash_errs = _verify_effective_period_and_provenance(symbol_spec_authority, "symbol_spec_authority", base_dir=base_dir)
+    errs.extend(hash_errs)
     if symbol_spec_authority.get("period") != "2025":
         errs.append(f"symbol_spec_authority period={symbol_spec_authority.get('period')!r} != '2025'")
     if symbol_spec_authority.get("symbol") != EXPECTED_SYMBOL:
@@ -318,6 +335,22 @@ def _verify_symbol_spec_authority(
             if isinstance(actual, bool) or actual != exp_val:
                 errs.append(f"symbol_spec_authority {key}={actual!r} != {exp_val!r}")
 
+    if not hash_errs and isinstance(symbol_spec_authority.get("evidence_path"), str):
+        ev_data, c_errs = _load_json_evidence(symbol_spec_authority["evidence_path"], base_dir, "symbol_spec_authority")
+        errs.extend(c_errs)
+        if ev_data is not None:
+            if ev_data.get("symbol") != EXPECTED_SYMBOL:
+                errs.append(f"symbol_spec_authority evidence content symbol={ev_data.get('symbol')!r} != {EXPECTED_SYMBOL!r}")
+            for key, exp_val in EXPECTED_SYMBOL_SPEC.items():
+                if key in ev_data:
+                    ev_val = ev_data[key]
+                    if key in float_fields:
+                        p = _parse_finite_float(ev_val) if not isinstance(ev_val, bool) else None
+                        if p is None or abs(p - float(exp_val)) > 1e-9:
+                            errs.append(f"symbol_spec_authority evidence content mismatch for {key}")
+                    elif isinstance(ev_val, bool) or ev_val != exp_val:
+                        errs.append(f"symbol_spec_authority evidence content mismatch for {key}")
+
     return len(errs) == 0, errs
 
 
@@ -326,23 +359,40 @@ def _verify_cost_authority(
     mode: str,
     *,
     base_dir: Path | None = None,
+    trusted_authority_root: Path | None = None,
 ) -> tuple[bool, bool, list[str]]:
-    """Verify 2025 historical cost authority and M1 hourly spread sample sufficiency."""
+    """Verify 2025 historical cost authority, evidence content, and trusted DO M1 authorization."""
     if cost_authority is None:
         return False, mode != "m1", ["Missing cost_authority for 2025"]
     if not isinstance(cost_authority, dict):
         return False, mode != "m1", ["Invalid cost_authority: expected JSON object"]
 
     errs: list[str] = []
-    errs.extend(_verify_effective_period_and_provenance(cost_authority, "cost_authority", base_dir=base_dir))
+    hash_errs = _verify_effective_period_and_provenance(cost_authority, "cost_authority", base_dir=base_dir)
+    errs.extend(hash_errs)
     if cost_authority.get("period") != "2025":
         errs.append(f"cost_authority period={cost_authority.get('period')!r} != '2025'")
 
+    parsed_costs: dict[str, float] = {}
     for cost_field in ("commission_usd", "fee_usd", "swap_long", "swap_short"):
         val = cost_authority.get(cost_field)
         parsed = _parse_finite_float(val) if not isinstance(val, bool) else None
         if parsed is None:
             errs.append(f"cost_authority missing finite numeric {cost_field}")
+        else:
+            parsed_costs[cost_field] = parsed
+
+    if not hash_errs and isinstance(cost_authority.get("evidence_path"), str):
+        ev_data, c_errs = _load_json_evidence(cost_authority["evidence_path"], base_dir, "cost_authority")
+        errs.extend(c_errs)
+        if ev_data is not None:
+            for cost_field, expected_num in parsed_costs.items():
+                if cost_field not in ev_data:
+                    errs.append(f"cost_authority evidence content missing {cost_field}")
+                else:
+                    ev_num = _parse_finite_float(ev_data[cost_field]) if not isinstance(ev_data[cost_field], bool) else None
+                    if ev_num is None or abs(ev_num - expected_num) > 1e-9:
+                        errs.append(f"cost_authority evidence content mismatch for {cost_field}")
 
     verified_all = (
         cost_authority.get("verified") is True
@@ -366,26 +416,41 @@ def _verify_cost_authority(
         if not isinstance(auth_ref, str) or not auth_ref.strip():
             m1_spread_ok = False
             errs.append("cost_authority missing m1_authorization_ref")
-        do_errs = _verify_evidence_file_hash(
-            cost_authority,
-            sha_keys=("do_decision_sha256",),
-            path_key="do_decision_path",
-            name="cost_authority_do_decision",
-            base_dir=base_dir,
-        )
-        if do_errs:
+        if trusted_authority_root is None:
             m1_spread_ok = False
-            errs.extend(do_errs)
-        elif base_dir is not None and isinstance(cost_authority.get("do_decision_path"), str):
-            do_file = validate_safe_relative_path(cost_authority["do_decision_path"], base_dir)
-            try:
-                do_obj = json.loads(do_file.read_text(encoding="utf-8"))
-                if do_obj.get("m1_fallback_authorized") is not True or do_obj.get("symbol") != EXPECTED_SYMBOL:
-                    m1_spread_ok = False
-                    errs.append("cost_authority do_decision_path does not authorize M1 fallback for XAUUSD.sml")
-            except (json.JSONDecodeError, AttributeError):
+            errs.append("cost_authority requires trusted_authority_root outside dataset_dir for M1 DO decision")
+        else:
+            do_errs = _verify_evidence_file_hash(
+                cost_authority,
+                sha_keys=("do_decision_sha256",),
+                path_key="do_decision_path",
+                name="cost_authority_do_decision",
+                base_dir=trusted_authority_root,
+            )
+            if do_errs:
                 m1_spread_ok = False
-                errs.append("cost_authority do_decision_path must be valid JSON decision artifact")
+                errs.extend(do_errs)
+            elif isinstance(cost_authority.get("do_decision_path"), str):
+                do_file = validate_safe_relative_path(cost_authority["do_decision_path"], trusted_authority_root)
+                if base_dir is not None:
+                    try:
+                        do_file.relative_to(base_dir.resolve())
+                        m1_spread_ok = False
+                        errs.append("Self-authored do_decision_path inside dataset_dir is forbidden")
+                    except ValueError:
+                        pass
+                try:
+                    do_obj = json.loads(do_file.read_text(encoding="utf-8"))
+                    if (
+                        do_obj.get("m1_fallback_authorized") is not True
+                        or do_obj.get("symbol") != EXPECTED_SYMBOL
+                        or do_obj.get("decision_id") != auth_ref
+                    ):
+                        m1_spread_ok = False
+                        errs.append("cost_authority do_decision_path does not authorize M1 fallback for XAUUSD.sml")
+                except (json.JSONDecodeError, AttributeError):
+                    m1_spread_ok = False
+                    errs.append("cost_authority do_decision_path must be valid JSON decision artifact")
         samples = cost_authority.get("hourly_spread_samples")
         if not isinstance(samples, dict):
             m1_spread_ok = False
@@ -433,10 +498,24 @@ def _verify_evidence_file_hash(
     if not ev_file.exists():
         errs.append(f"{name} {path_key} not found: {ev_rel}")
         return errs
+    errs = []
     actual_sha = sha256_file(ev_file)
     if actual_sha.lower() != sha.strip().lower():
         errs.append(f"{name} sha256 mismatch for {ev_rel}: {sha!r} != {actual_sha!r}")
     return errs
+
+
+def _load_json_evidence(ev_rel: str, base_dir: Path | None, name: str) -> tuple[dict[str, Any] | None, list[str]]:
+    if base_dir is None:
+        return None, [f"{name} missing base_dir for evidence content verification"]
+    try:
+        ev_file = validate_safe_relative_path(ev_rel, base_dir)
+        data = json.loads(ev_file.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None, [f"{name} evidence content must be JSON object"]
+        return data, []
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        return None, [f"{name} invalid evidence content ({ev_rel}): {exc}"]
 
 
 def _verify_session_authority(
@@ -444,7 +523,7 @@ def _verify_session_authority(
     *,
     base_dir: Path | None = None,
 ) -> tuple[bool, list[str]]:
-    """Verify session authority manifest (source, evidence hash, verified_holidays)."""
+    """Verify session authority manifest (source, evidence hash & content, verified_holidays)."""
     if session_authority is None:
         return False, ["Missing session_authority"]
     if not isinstance(session_authority, dict):
@@ -454,15 +533,14 @@ def _verify_session_authority(
     source = session_authority.get("source")
     if not isinstance(source, str) or not source.strip():
         errs.append("session_authority missing non-empty source")
-    errs.extend(
-        _verify_evidence_file_hash(
-            session_authority,
-            sha_keys=("sha256", "evidence_sha256"),
-            path_key="evidence_path",
-            name="session_authority",
-            base_dir=base_dir,
-        )
+    hash_errs = _verify_evidence_file_hash(
+        session_authority,
+        sha_keys=("sha256", "evidence_sha256"),
+        path_key="evidence_path",
+        name="session_authority",
+        base_dir=base_dir,
     )
+    errs.extend(hash_errs)
     holidays = session_authority.get("verified_holidays")
     if not isinstance(holidays, list):
         errs.append("session_authority missing verified_holidays list")
@@ -473,6 +551,13 @@ def _verify_session_authority(
             except ValueError:
                 errs.append(f"session_authority invalid holiday date: {h!r}")
                 break
+        if not hash_errs and isinstance(session_authority.get("evidence_path"), str):
+            ev_data, c_errs = _load_json_evidence(session_authority["evidence_path"], base_dir, "session_authority")
+            errs.extend(c_errs)
+            if ev_data is not None:
+                ev_holidays = ev_data.get("verified_holidays", ev_data.get("holidays"))
+                if not isinstance(ev_holidays, list) or set(map(str, ev_holidays)) != set(map(str, holidays)):
+                    errs.append("session_authority evidence content mismatch for verified_holidays")
     return len(errs) == 0, errs
 
 
@@ -485,6 +570,9 @@ def validate_dataset(
     session_authority: dict[str, Any] | None = None,
     cost_authority: dict[str, Any] | None = None,
     symbol_spec_authority: dict[str, Any] | None = None,
+    trusted_authority_root: Path | None = None,
+    broker_probe_evidence: dict[str, Any] | None = None,
+    validation_mode: str = "broker",
 ) -> ValidationReport:
     """Validate exported tick or M1 dataset and optional USD 2025 calendar."""
     report = ValidationReport(mode=mode)
@@ -539,7 +627,10 @@ def validate_dataset(
                 report.manifest_errors.append("Manifest metadata invalid requested_start_utc or requested_end_utc")
 
         auth_refs = metadata.get("authority_refs")
-        if isinstance(auth_refs, dict):
+        required_ref_keys = ("session_sha256", "calendar_sha256", "cost_sha256", "symbol_spec_sha256")
+        if not isinstance(auth_refs, dict) or not auth_refs:
+            report.authority_errors.append("Manifest metadata missing required authority_refs")
+        else:
             ref_pairs = (
                 ("session_sha256", (session_authority or {}).get("sha256")),
                 ("calendar_sha256", (calendar_authority or {}).get("calendar_sha256")),
@@ -547,15 +638,17 @@ def validate_dataset(
                 ("symbol_spec_sha256", (symbol_spec_authority or {}).get("sha256")),
             )
             for ref_key, actual_auth_sha in ref_pairs:
-                if ref_key in auth_refs and auth_refs[ref_key] is not None:
-                    if not actual_auth_sha or auth_refs[ref_key] != actual_auth_sha:
-                        report.manifest_ok = False
-                        report.manifest_errors.append(
-                            f"Manifest authority_refs['{ref_key}'] mismatch: {auth_refs[ref_key]!r} != {actual_auth_sha!r}"
-                        )
+                if ref_key not in auth_refs or not auth_refs[ref_key]:
+                    report.authority_errors.append(f"Manifest authority_refs missing '{ref_key}'")
+                elif not actual_auth_sha or auth_refs[ref_key] != actual_auth_sha:
+                    report.manifest_ok = False
+                    report.manifest_errors.append(
+                        f"Manifest authority_refs['{ref_key}'] mismatch: {auth_refs[ref_key]!r} != {actual_auth_sha!r}"
+                    )
     partitions = manifest.get("partitions", {})
 
     warmup_d1_hours: dict[dt.date, set[int]] = defaultdict(set)
+    warmup_d1_ny_hours: dict[dt.date, set[int]] = defaultdict(set)
     warmup_d1_m15: dict[dt.date, set[int]] = defaultdict(set)
     warmup_d1_ohlc: dict[dt.date, list[float]] = {}
     warmup_m15_ohlc: dict[int, list[float]] = {}
@@ -750,7 +843,9 @@ def validate_dataset(
 
             if utc_ms < dev_start_ms:
                 d1_day = ny_trading_day_key(utc_ms)
+                ny_dt = dt.datetime.fromtimestamp(utc_ms / 1000.0, tz=UTC).astimezone(NY_TZ)
                 warmup_d1_hours[d1_day].add(utc_ms // 3_600_000)
+                warmup_d1_ny_hours[d1_day].add(ny_dt.hour)
                 m15_bucket = utc_ms // 900_000
                 warmup_d1_m15[d1_day].add(m15_bucket)
                 warmup_m15_buckets.add(m15_bucket)
@@ -785,12 +880,16 @@ def validate_dataset(
                 f"Partition {part_id} row_count mismatch: manifest={rec.get('row_count')} actual={part_rows}"
             )
 
-    # Require >= 101 complete D1 days (100 completed bars + 1 prior close) and >= 201 M15 bars,
-    # with real computable prevClose from latest expected warm-up trading day, ATR(D1,14) & ATR(M15,14) seeds.
+    # Require >= 101 complete D1 days (verified by NY 17:00 session boundaries: open + close + >=20 NY hours)
+    # and >= 201 M15 bars, with real prevClose from latest expected warm-up trading day & Wilder ATR seeds.
     complete_d1_set = {
         d1_day
-        for d1_day in warmup_d1_hours
-        if (len(warmup_d1_hours[d1_day]) >= 12 or len(warmup_d1_m15[d1_day]) >= 48)
+        for d1_day, ny_hrs in warmup_d1_ny_hours.items()
+        if 16 in ny_hrs
+        and (
+            (d1_day.weekday() == 0 and (18 in ny_hrs or 19 in ny_hrs or 20 in ny_hrs) and len(ny_hrs) >= 19)
+            or (d1_day.weekday() != 0 and (18 in ny_hrs or 19 in ny_hrs) and len(ny_hrs) >= 20)
+        )
         and d1_day in warmup_d1_ohlc
     }
     complete_d1_days = sorted(complete_d1_set)
@@ -946,7 +1045,7 @@ def validate_dataset(
                         if row.get("importance", "").upper() in ("HIGH", "CALENDAR_IMPORTANCE_HIGH", "3"):
                             high_usd += 1
             auth_ok, verified_no_event_days, auth_errors = _verify_calendar_authority(
-                calendar_authority, calendar_csv, usd_cal_days
+                calendar_authority, calendar_csv, usd_cal_days, base_dir=data_dir
             )
             if row_pit_errors:
                 auth_ok = False
@@ -964,7 +1063,12 @@ def validate_dataset(
     report.symbol_spec_ok = spec_ok
     report.authority_errors.extend(spec_errs)
 
-    cost_ok, m1_spread_ok, cost_errs = _verify_cost_authority(cost_authority, mode, base_dir=data_dir)
+    cost_ok, m1_spread_ok, cost_errs = _verify_cost_authority(
+        cost_authority,
+        mode,
+        base_dir=data_dir,
+        trusted_authority_root=trusted_authority_root,
+    )
     report.cost_authority_ok = cost_ok
     report.m1_spread_ok = m1_spread_ok
     report.authority_errors.extend(cost_errs)
@@ -975,6 +1079,7 @@ def validate_dataset(
         and report.missing_partitions == 0
         and report.extra_partitions == 0
         and len(report.coverage_errors) == 0
+        and len(report.authority_errors) == 0
         and report.total_rows > 0
         and report.invalid_quotes == 0
         and report.negative_spreads == 0
@@ -991,15 +1096,45 @@ def validate_dataset(
         and report.session_authority_ok
         and (mode != "m1" or report.m1_spread_ok)
     )
+    broker_provenance_verified = False
+    if (
+        validation_mode == "broker"
+        and trusted_authority_root is not None
+        and isinstance(broker_probe_evidence, dict)
+    ):
+        probe_errs = _verify_evidence_file_hash(
+            broker_probe_evidence,
+            sha_keys=("sha256",),
+            path_key="probe_path",
+            name="broker_probe_evidence",
+            base_dir=trusted_authority_root,
+        )
+        if not probe_errs:
+            probe_data, p_errs = _load_json_evidence(
+                broker_probe_evidence["probe_path"], trusted_authority_root, "broker_probe_evidence"
+            )
+            if (
+                not p_errs
+                and probe_data is not None
+                and probe_data.get("account_trade_mode") == 0
+                and probe_data.get("server") == EXPECTED_SERVER
+                and probe_data.get("company") == EXPECTED_COMPANY
+            ):
+                broker_provenance_verified = True
+
     if data_ready:
-        report.verdict = "DATA_READY_REAL_TICKS" if mode == "ticks" else "DATA_READY_M1_FALLBACK"
-        all_broker_real = all(
-            isinstance(a, dict) and a.get("provenance_tier") == "BROKER_REAL"
-            for a in (calendar_authority, session_authority, cost_authority, symbol_spec_authority)
-        )
-        report.readiness_scope = (
-            "BROKER_EVIDENCE_VERIFIED" if all_broker_real else "SYNTHETIC_OR_UNVERIFIED_PROVENANCE"
-        )
+        if validation_mode == "synthetic":
+            report.readiness_scope = "SYNTHETIC_ONLY"
+            report.verdict = "SYNTHETIC_VALIDATED_TICKS" if mode == "ticks" else "SYNTHETIC_VALIDATED_M1"
+        elif broker_provenance_verified:
+            report.readiness_scope = "BROKER_EVIDENCE_VERIFIED"
+            report.verdict = "DATA_READY_REAL_TICKS" if mode == "ticks" else "DATA_READY_M1_FALLBACK"
+        else:
+            report.readiness_scope = "SYNTHETIC_OR_UNVERIFIED_PROVENANCE"
+            report.authority_errors.append(
+                "Unverified broker provenance: cannot grant DATA_READY without trusted broker probe evidence"
+            )
+            report.verdict = "DATA_PARTIAL"
     elif report.total_rows == 0 and not report.manifest_ok:
         report.verdict = "DATA_BLOCKED"
     else:
