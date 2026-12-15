@@ -2,6 +2,17 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R9-QA] 2026-12-15 — Bằng chứng kiểm toán có trọng tâm
+
+Theo R1-DO-020, kiểm lại bốn finding R8 và bổ sung ca nguồn spread sai. Verdict REMEDIATION_REQUIRED. Không sửa production hoặc authority.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `tests/test_r1_data_r9_independent_qa.py` | Mới | `fd14eb0a4c4580bba9302ae4a5c8e278a199cdda8451533c2dec9b76a56b79db` |
+| `docs/reviews/R1-DATA-002-R9_QA_TEST_EVIDENCE.json` | Mới | `c3dbacea7216cfaa76c8b4dca2bb69cb7969135e3c750d12206ea1d57c80225a` |
+| `docs/reviews/R1-DATA-002-R9_QA_INTEGRITY.json` | Mới | `43d067801b9894650542605619e919a1fec6d87874814a6c634856bc8169ebcf` |
+| `CHANGELOG.md` | `580b72da33197604c2853f4a3c0d60a0f13d6c3f03b4e37f924a1a0881f2e1f4` | Xem commit |
+
 ## [R1-DATA-002-R9] 2026-12-15 — Focused QA Closure
 
 Theo R1-DO-019, sửa coverage H1 W=4, kiểm định danh độc lập cho spread trùng, dùng chung Calendar PIT và ràng buộc ngoại lệ session với registry DO. Chuyển bốn xfail thành test bắt buộc. Registry thực giữ rỗng. Báo cáo tại `docs/reviews/R1-DATA-002-R9_REMEDIATION_REPORT.md`.

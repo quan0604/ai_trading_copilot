@@ -1,0 +1,32 @@
+{
+  "task": "R1-DATA-002-R9-QA",
+  "target_sha": "c6ffaec3487df579514b1b9d078aed134bb626ca",
+  "command": "python -u -B -m pytest -q -r xX -p no:cacheprovider --basetemp <temporary-directory> tests/",
+  "exit_code": 0,
+  "elapsed_seconds": 247.87,
+  "summary_lines": [
+    "XFAIL tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[different_price] - R9-QA-F01: claimed source does not bind all measurements",
+    "XFAIL tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[unknown_sequence] - R9-QA-F01: claimed source does not bind all measurements",
+    "XFAIL tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[reused_sequence] - R9-QA-F01: claimed source does not bind all measurements",
+    "XFAIL tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[unregistered_hash] - R9-QA-F01: claimed source does not bind all measurements",
+    "XFAIL tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[corrupt_source] - R9-QA-F01: claimed source does not bind all measurements",
+    "XFAIL tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[wrong_source_identity] - R9-QA-F01: claimed source does not bind all measurements",
+    "XFAIL tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[missing_source] - R9-QA-F01: claimed source does not bind all measurements",
+    "144 passed, 7 xfailed in 247.27s (0:04:07)"
+  ],
+  "stderr_note": "No stderr",
+  "adversarial_run": {
+    "command": "python -B -m pytest -q -r f -p no:cacheprovider --runxfail --basetemp <temporary-directory> tests/test_r1_data_r9_independent_qa.py -k registered_spread_source_must_bind_every_claim",
+    "exit_code": 1,
+    "summary_lines": [
+      "FAILED tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[different_price]",
+      "FAILED tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[unknown_sequence]",
+      "FAILED tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[reused_sequence]",
+      "FAILED tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[unregistered_hash]",
+      "FAILED tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[corrupt_source]",
+      "FAILED tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[wrong_source_identity]",
+      "FAILED tests/test_r1_data_r9_independent_qa.py::test_registered_spread_source_must_bind_every_claim[missing_source]",
+      "7 failed, 9 deselected in 6.09s"
+    ]
+  }
+}
