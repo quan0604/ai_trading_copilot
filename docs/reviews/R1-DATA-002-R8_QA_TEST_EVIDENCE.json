@@ -1,0 +1,21 @@
+{
+  "task": "R1-DATA-002-R8-QA",
+  "target_sha": "3658069e8e6e4c98fb48434fb3333acbfdd03e59",
+  "command": "python -u -B -m pytest -q -r xX -p no:cacheprovider --basetemp <temporary-directory> tests/",
+  "exit_code": 0,
+  "elapsed_seconds": 199.96,
+  "summary_lines": [
+    "XFAIL tests/test_r1_data_r8_independent_qa.py::test_h1_four_hour_window_requires_last_hour_m5 - R8-QA-F01: H1 W=4 coverage stops at LO+3h",
+    "XFAIL tests/test_r1_data_r8_independent_qa.py::test_spread_duplicate_measurements_with_relabelled_ids - R8-QA-F02: repeated timestamp and bid/ask count under different IDs",
+    "XFAIL tests/test_r1_data_r8_independent_qa.py::test_exporter_rejects_same_pit_violation_as_validator - R8-QA-F03: exporter misses decision cutoff PIT violation",
+    "XFAIL tests/test_r1_data_r8_independent_qa.py::test_unverified_session_echo_cannot_create_early_close - R8-QA-F04: caller-authored session echo can grant early-close exemption",
+    "121 passed, 4 xfailed in 199.44s (0:03:19)"
+  ],
+  "stderr_note": "No stderr",
+  "unmarked_adversarial_run": {
+    "command": "python -B -m pytest -q --runxfail -p no:cacheprovider --basetemp <temporary-directory> <four R8 adversarial test node IDs>",
+    "exit_code": 1,
+    "result": "4 failed in 10.19s",
+    "note": "All four strict xfail tests executed with xfail disabled on the final QA test revision."
+  }
+}

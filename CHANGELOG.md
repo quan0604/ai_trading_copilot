@@ -2,6 +2,17 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R8-QA] 2026-12-15 — Bằng chứng tái kiểm toán
+
+Theo R1-DO-018, bổ sung test độc lập, kết quả regression và kiểm toàn vẹn tại candidate R8. Verdict REMEDIATION_REQUIRED. Không sửa production hoặc authority.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `tests/test_r1_data_r8_independent_qa.py` | Mới | `d2a2b4b12f313944b434bed04df318a0265bfff7eadcbde2ae827f89dda905c7` |
+| `docs/reviews/R1-DATA-002-R8_QA_TEST_EVIDENCE.json` | Mới | `2e8ba2c08b849c2f194fa7a99f529b7a7cb3281b24775c5e2b9f85e35d4c0914` |
+| `docs/reviews/R1-DATA-002-R8_QA_INTEGRITY.json` | Mới | `0ec3f1ec2209b85469ec9f49f99b414abae65f28fa15d9b5ac03810b1b1355e6` |
+| `CHANGELOG.md` | `43a2a318b955548d93ec2d9b4c029c466c00037748f8f6f402994fa137aba83f` | Xem commit |
+
 ## [R1-DATA-002-R8] 2026-12-15 — Authority Contract & QA Closure
 
 Theo R1-DO-017, kiểm coverage theo giờ đóng, khóa evidence lịch sử và accounting, tách registry M1, tái tính spread từ quote và xác minh authority trước export/resume. Bỏ đánh dấu xfail khi các ca R7 trở thành hồi quy bắt buộc. Regression toàn bộ: `100 passed`. Báo cáo tại `docs/reviews/R1-DATA-002-R8_REMEDIATION_REPORT.md`. Chưa nghiệm thu P01.
@@ -158,7 +169,7 @@ Base `3b6e962f809cf2669a9d137dea5d9bfcd8ec6a26`. Sửa timestamp/DST (`F08`), ph
 
 Base `5f865740afe0746d26d5a3651750f440cb8eefac`. Thêm kế hoạch, kiến trúc, catalog và rủi ro để điều phối từ remediation tới kết luận. Cập nhật điều hướng README và mapping roadmap. Giữ nguyên mã, authority, gates và quyền thực thi.
 
-Kiểm tra tài liệu bằng Python trên nội dung UTF-8 gồm liên kết local, cấu trúc và chu trình các đồ thị, 15 pha, 17 lớp, 28 rủi ro, 6 planning findings, 9 finding F08–F16, 40 ID khớp thứ tự §6 và ba hash baseline. Không chạy engine hoặc terminal. Hash cuối của CHANGELOG nằm trong báo cáo Git riêng để tránh tự tham chiếu.
+Kiểm tra tài liệu bằng Python trên nội dung UTF-8 gồm liên kết local, cấu trúc và chu trình các đồ thị, 15 pha, 17 lớp, 28 rủi ro, 6 planning findings, 9 finding F08–F16, 40 ID khớp thứ tự `6 và ba hash baseline. Không chạy engine hoặc terminal. Hash cuối của CHANGELOG nằm trong báo cáo Git riêng để tránh tự tham chiếu.
 
 | File | SHA-256 trước | SHA-256 sau |
 |---|---|---|
