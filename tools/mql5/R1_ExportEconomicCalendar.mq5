@@ -196,6 +196,7 @@ void OnStart()
    int country_lookup_errors = 0;
    int write_errors = 0;
    int dst_gap_errors = 0;
+   int dst_ambiguity_errors = 0;
    datetime prev_utc_ts = 0;
    bool in_fold = false;
 
@@ -232,6 +233,11 @@ void OnStart()
          in_fold = true;
          ServerToUtcWithStatus(srv_ts, true, utc_ts, dst_status);
       }
+      if(dst_status == "DST_FOLD_AMBIGUOUS")
+      {
+         dst_ambiguity_errors++;
+         continue;
+      }
       prev_utc_ts = utc_ts;
       int offset_h = ServerOffsetHours(srv_ts, utc_ts);
       uint bytes_written = FileWrite(handle,
@@ -258,10 +264,10 @@ void OnStart()
    }
 
    FileClose(handle);
-   int accounted = written + filtered_currency + event_lookup_errors + country_lookup_errors + write_errors + dst_gap_errors;
-   PrintFormat("Calendar summary: total=%d written=%d filtered_currency=%d event_lookup_errors=%d country_lookup_errors=%d write_errors=%d dst_gap_errors=%d accounted=%d",
-               total, written, filtered_currency, event_lookup_errors, country_lookup_errors, write_errors, dst_gap_errors, accounted);
-   if(event_lookup_errors > 0 || country_lookup_errors > 0 || write_errors > 0 || dst_gap_errors > 0 || accounted != total)
+   int accounted = written + filtered_currency + event_lookup_errors + country_lookup_errors + write_errors + dst_gap_errors + dst_ambiguity_errors;
+   PrintFormat("Calendar summary: total=%d written=%d filtered_currency=%d event_lookup_errors=%d country_lookup_errors=%d write_errors=%d dst_gap_errors=%d dst_ambiguity_errors=%d accounted=%d",
+               total, written, filtered_currency, event_lookup_errors, country_lookup_errors, write_errors, dst_gap_errors, dst_ambiguity_errors, accounted);
+   if(event_lookup_errors > 0 || country_lookup_errors > 0 || write_errors > 0 || dst_gap_errors > 0 || dst_ambiguity_errors > 0 || accounted != total)
    {
       PrintFormat("INCOMPLETE: calendar export had errors or count mismatch (total=%d accounted=%d)", total, accounted);
       FileDelete(InpOutputFile, FILE_COMMON);
