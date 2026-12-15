@@ -70,8 +70,49 @@ class UnexpectedSelectionAcceptance(AssertionError):
     """A table selected a favorable subset without an approved selection rule."""
 
 
-@pytest.mark.xfail(strict=True, raises=UnexpectedSelectionAcceptance,
-                   reason="R10-QA-F01: unapproved selection from an approved source")
+@pytest.mark.parametrize("selection", ["full", "reordered", "unfavorable", "reused"])
+def test_approved_source_sample_completeness(registered_spread, monkeypatch, selection):
+    cost, data, root, table, source = registered_spread
+    original = [dict(q) for q in table["measurements"]]
+    high_rows = []
+    for q in original:
+        high = dict(q)
+        high["quote_id"] += "-high"
+        high["source_sequence"] += "-high"
+        high["utc"] = (dt.datetime.fromisoformat(q["utc"].replace("Z", "+00:00"))
+                       + dt.timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+        high["ask"] = 2000.75
+        high_rows.append(high)
+        source["measurements"].append({k: high[k] for k in ("source_sequence", "utc", "bid", "ask")})
+    table["measurements"] = sorted(original + high_rows, key=lambda q: q["utc"])
+    register_source(table, source, root, monkeypatch)
+    table["hourly_spread_samples"] = {h: 60 for h in table["hourly_spread_samples"]}
+    table["hourly_spread_medians"] = {h: 0.5 for h in table["hourly_spread_medians"]}
+    cost["hourly_spread_samples"] = dict(table["hourly_spread_samples"])
+    save_table(cost, data, table)
+    ok, spread_ok, errors = verify(cost, data, root)
+    assert ok and spread_ok, errors
+
+    if selection == "reordered":
+        table["measurements"].reverse()
+    elif selection == "unfavorable":
+        table["measurements"] = high_rows
+        table["hourly_spread_samples"] = {h: 30 for h in table["hourly_spread_samples"]}
+        table["hourly_spread_medians"] = {h: 0.75 for h in table["hourly_spread_medians"]}
+        cost["hourly_spread_samples"] = dict(table["hourly_spread_samples"])
+    elif selection == "reused":
+        duplicate = dict(table["measurements"][0])
+        duplicate["quote_id"] += "-duplicate"
+        table["measurements"].append(duplicate)
+    save_table(cost, data, table)
+    ok, spread_ok, errors = verify(cost, data, root)
+    if selection in ("full", "reordered"):
+        assert ok and spread_ok, errors
+    else:
+        assert not ok and not spread_ok, errors
+        assert any("source sequence" in e.lower() for e in errors), errors
+
+
 def test_source_subset_cannot_silently_change_hourly_median(registered_spread, monkeypatch):
     cost, data, root, table, source = registered_spread
     original = [dict(q) for q in table["measurements"]]

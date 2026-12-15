@@ -630,6 +630,8 @@ def _verify_spread_measurements(table: dict[str, Any], authority: dict[str, Any]
             by_hour[str(stamp.hour)].append(spread)
         except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
             return errors + ["cost_authority_spread_table invalid or duplicate quote measurement"]
+    if used_sequences != set(source_records):
+        return errors + ["cost_authority_spread_table source sequence set mismatch: incomplete or extra measurements"]
     if months != set(range(1, 11)):
         errors.append("cost_authority_spread_table measurements do not cover January-October 2026")
     counts = table.get("hourly_spread_samples")
