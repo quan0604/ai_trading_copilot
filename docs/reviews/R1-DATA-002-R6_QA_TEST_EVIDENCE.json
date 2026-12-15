@@ -1,0 +1,18 @@
+{
+  "task": "R1-DATA-002-R6-QA",
+  "command": "python -B -m pytest -q -r xX -p no:cacheprovider tests/",
+  "exit_code": 0,
+  "elapsed_seconds": 133.47,
+  "summary_lines": [
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_session_schedule_must_match_evidence - QA-F01: schedule fields are not bound to session evidence",
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_early_close_exemption_requires_evidence - QA-F01: early-close claims lack evidence validation",
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_unproven_early_close_cannot_bypass_dev_coverage - QA-F01: unproven early close bypasses DEV coverage",
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_outside_session_tick_cannot_change_warmup_atr - QA-F02: break ticks contaminate D1 ATR",
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_cost_evidence_must_cover_claimed_historical_period - QA-F03: cost evidence period is not checked",
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_manifest_fetch_accounting_must_reconcile - QA-F04: fetch accounting is not checked by validator",
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_caller_supplied_root_cannot_authenticate_fabricated_broker_probe - QA-F05: caller-controlled root can impersonate trusted authority",
+    "XFAIL tests/test_r1_data_r6_independent_qa.py::test_m1_spread_requires_source_evidence_not_just_counts - QA-F06: M1 spread counts have no source evidence",
+    "78 passed, 8 xfailed in 132.84s (0:02:12)"
+  ],
+  "stderr_note": "pytest temporary-directory cleanup PermissionError"
+}

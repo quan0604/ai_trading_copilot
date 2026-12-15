@@ -2,6 +2,25 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R6-QA] 2026-12-15 — Bằng chứng kiểm toán độc lập
+
+Thêm vector tổng hợp và ca kiểm thử đối nghịch cho candidate `f3e73a4`. Regression có 78 PASS và 8 XFAIL nghiêm ngặt ghi nhận lỗi cần xử lý. Không thay production.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `tests/test_r1_data_r6_independent_qa.py` | Mới | `4126e56b1f8e250cd0bca1f4ec543158bfb43f9af75a849b0a38025fb3e40f02` |
+| `docs/reviews/R1-DATA-002-R6_QA_TEST_EVIDENCE.json` | Mới | `244be0870d1f14c7e0b2c86c68d63a5b8330d4fc7a455b9ba4c98bb21c782e15` |
+| `CHANGELOG.md` | `84e464cc3adea5b0e7bc4a44fb42eb827dd3ac383328b238a4dab831a563a7f0` | Xem commit |
+
+## [R1-DATA-002-R6-QA-PLAN] 2026-12-15 — Kế hoạch QA độc lập
+
+Tạo kế hoạch đối chiếu candidate và các ranh giới kiểm toán, chưa thực thi QA. Kiểm tra: file đọc lại UTF-8, có target/base và các bước nghiệm thu.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/superpowers/plans/2026-12-15-r1-data-002-r6-independent-qa.md` | Mới | `1bda5118f6285a42f9d2a2bd833ccab3568df9e02fc4cc81441ddf60f2e67cec` |
+| `CHANGELOG.md` | `a3044f4cd73102c7a188a51208a5811ec00e56594dac52f154bce59e9faf476f` | Xem working tree |
+
 ## [R1-DATA-002-R6] 2026-12-15 — Session & Decision Boundary Correction (`R6-F01`..`R6-F02`)
 
 Base `19dd12d68acf06f910e081fa93bc674ebc188399`. Sửa `_expected_d1_m15_buckets` theo NY DST, Sunday `18:00 NY` open, `early_close_times` và loại bỏ partial warm-up bars khỏi `complete_d1_set` (`R6-F01`); sửa Calendar PIT boundaries theo preregistration phủ H1 `W=2/3/4` (`[lo_dt, lo_dt+4h]`) và H2 closed `±30m` (`[06:30Z, 17:30Z]`) (`R6-F02`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `65 passed in 119.59s`.
