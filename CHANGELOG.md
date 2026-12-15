@@ -2,6 +2,20 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R1] 2026-12-15 — Khắc phục F08–F16, PLAN-F01–04 và DO8-F01–04 trên pipeline dữ liệu R1
+
+Base `3b6e962f809cf2669a9d137dea5d9bfcd8ec6a26`. Sửa timestamp/DST (`F08`), phân biệt API error / empty unverified / holiday (`F09`), chặn NaN/Inf/quote không hợp lệ/spread âm (`F10`), kiểm tra partition continuity/warm-up thực/coverage phiên (`F11`), thay boolean PIT bằng Calendar Authority Manifest (`F12`), khóa spec `XAUUSD.sml`/`USD` và kiểm tra cost/M1 spread (`F13`, `PLAN-F03`), đối chiếu row count + readback (`F14`), bảo vệ metadata khi resume (`F15`), sửa `R1_ExportEconomicCalendar.mq5` (`F16`, `PLAN-F01`, `PLAN-F02`) và `.gitignore`/path safety (`PLAN-F04`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `36 passed in 15.32s`. Giữ nguyên baseline đóng băng và trạng thái `DATA_PARTIAL`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `.gitignore` | `64f3ca99bd232f8563bad7d45387cb7ce911ddea676e6476ed3388043b6d0832` | `5f9ed0d3c06c6a5b02b3c6f065fa9d6fe94286679038d8d2e98243edf3787ca5` |
+| `tools/r1_mt5_data_export.py` | `ad09141adae3d39b3b06f72b3c8945c6fe3195daa40f0efb76cf342ae1761585` | `719babe92a981479f25c5aac564b939a9dbedbce0323ea786597241cbfa91e06` |
+| `tools/r1_data_validator.py` | `e6be762fb5b5f13c59cd85c2bc781c802c44399ab9577d694a0328260a12bf32` | `582959aab5daf28994f4adc64511c6373e66c46b2f5093a33db569bd9eba161c` |
+| `tools/mql5/R1_ExportEconomicCalendar.mq5` | `55482353ef87b1a3cb8c60e560dc2930b4a80c0aa41211a4c8ff8bb75207acb5` | `ca833552d4dd5b0587eb103c3be4dcd9520cede5e859efff2fbdf4b939a6945a` |
+| `tests/test_r1_data_export.py` | `6dbad4b01407af805b2febe6b74fcbc130184cf4a85f2c5192fefc0adf988ba0` | `73cc0384d7d4b566d0a5f84930112c74795c0fd870020c106fad9b147577b65f` |
+| `docs/reviews/R1-DATA-002-R1_REMEDIATION_REPORT.md` | Mới | Xem báo cáo |
+| `CHANGELOG.md` | `5dbc89d7b3379d50db2c353c2c2f9570a77ffbbb5dce0a2c3daca8402cdfab99` | Xem commit |
+
 ## [R1-DOCS-001] 2026-12-14 — Bàn giao kế hoạch R1 để Tech Lead review
 
 Base `5f865740afe0746d26d5a3651750f440cb8eefac`. Thêm kế hoạch, kiến trúc, catalog và rủi ro để điều phối từ remediation tới kết luận. Cập nhật điều hướng README và mapping roadmap. Giữ nguyên mã, authority, gates và quyền thực thi.
