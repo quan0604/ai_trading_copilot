@@ -1,5 +1,14 @@
 # CHANGELOG — AI Trading Copilot
 
+## [R1-DATA-002-R11-QA-REPORT] 2026-12-15 — Bàn giao verdict P01
+
+Bàn giao báo cáo độc lập, ma trận P01 và giới hạn xác minh dữ liệu thật tại P02. Commit bằng chứng QA `7c2ae4d7ca5394880e168c5b3d28deef5977b9a4`.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `docs/reviews/R1-DATA-002-R11_QA_REPORT.md` | Mới | 5ae0a7765d2a68600ec8a676840adb66ba6354763d3e2105e50da27b8bfd9d2d |
+| `CHANGELOG.md` | 49e940aee4834e5e5a27a9149f97948d6850b21309478a96f9c6a9c385be2609 | Xem commit |
+
 ## [R1-DATA-002-R11-QA] 2026-12-15 — Bằng chứng kiểm toán độc lập
 
 Bổ sung vector tổng hợp cho toàn tập spread, tập con, sequence và thứ tự. Ghi kết quả regression, baseline và registry. QA xác minh R10-QA-F01 trong phạm vi công cụ offline.
