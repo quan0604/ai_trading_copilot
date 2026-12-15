@@ -499,10 +499,17 @@ def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
     assert rep_no_auth.manifest_ok is False
     assert rep_no_auth.unverified_empty_partitions == 1
 
+    sess_ev = hol_dir / "sess_ev.json"
+    sess_ev.write_text(json.dumps({"verified_holidays": ["2025-01-01"]}), encoding="utf-8")
     rep_with_auth = val.validate_dataset(
         hol_dir,
         "ticks",
-        session_authority={"verified_holidays": ["2025-01-01"]},
+        session_authority={
+            "source": "OANDA_SPEC",
+            "evidence_path": "sess_ev.json",
+            "sha256": exp.sha256_file(sess_ev),
+            "verified_holidays": ["2025-01-01"],
+        },
     )
     assert rep_with_auth.manifest_ok is True
     assert rep_with_auth.unverified_empty_partitions == 0
@@ -1048,10 +1055,24 @@ def _make_cost_authority(root: Path | None = None, *, trusted_root: Path | None 
     ev_path = "cost_evidence.json"
     do_sha = "e" * 64
     do_path = "do_m1_decision.json"
+    sp_sha = "f" * 64
+    sp_path = "spread_table.json"
+    hourly_samples = overrides.get("hourly_spread_samples", {str(h): 30 for h in (*range(0, 22), 23)})
     if root is not None:
         ev_file = root / ev_path
-        ev_file.write_text(json.dumps({"commission_usd": 0.0, "fee_usd": 0.0, "swap_long": -6.51, "swap_short": 2.98}), encoding="utf-8")
+        ev_file.write_text(json.dumps({"period": "2025", "symbol": exp.EXPECTED_SYMBOL, "commission_usd": 0.0, "fee_usd": 0.0, "swap_long": -6.51, "swap_short": 2.98}), encoding="utf-8")
         sha = exp.sha256_file(ev_file)
+        sp_file = root / sp_path
+        sp_file.write_text(
+            json.dumps({
+                "symbol": exp.EXPECTED_SYMBOL,
+                "unit": "points",
+                "period": "2026-01..2026-10",
+                "hourly_spread_samples": hourly_samples,
+            }),
+            encoding="utf-8",
+        )
+        sp_sha = exp.sha256_file(sp_file)
     if trusted_root is not None:
         trusted_root.mkdir(parents=True, exist_ok=True)
         do_file = trusted_root / do_path
@@ -1085,7 +1106,9 @@ def _make_cost_authority(root: Path | None = None, *, trusted_root: Path | None 
         "m1_authorization_ref": "R1-DO-M1-TEST",
         "do_decision_path": do_path,
         "do_decision_sha256": do_sha,
-        "hourly_spread_samples": {str(h): 30 for h in (*range(0, 22), 23)},
+        "spread_table_path": sp_path,
+        "spread_table_sha256": sp_sha,
+        "hourly_spread_samples": hourly_samples,
     }
     cost.update(overrides)
     return cost
@@ -2322,3 +2345,41 @@ def test_r6_f02_calendar_pit_h1_w234_and_h2_closed_30min_boundaries(tmp_path: Pa
             calendar_authority=_make_calendar_authority(cal_csv),
         )
         assert rep.calendar_status == "BLOCKED_DATA_AUTHORITY", f"Case {idx} ({ev_time}, {ka_time}) should fail PIT"
+
+
+def test_qa_f07_exporter_cli_accepts_session_and_authority_refs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Empty weekday in verified_holidays + authority_refs passed via exporter CLI -> exit 0 and manifest populated
+    fake_mt5 = FakeMT5(tick_batches=[[]])
+    monkeypatch.setitem(sys.modules, "MetaTrader5", fake_mt5)
+    monkeypatch.setattr(exp, "DEFAULT_MIN_FREE_BYTES", 1)
+
+    sess_p = tmp_path / "sess.json"
+    cal_p = tmp_path / "cal.json"
+    cost_p = tmp_path / "cost.json"
+    spec_p = tmp_path / "spec.json"
+    sess_p.write_text(json.dumps({"sha256": "1" * 64, "verified_holidays": ["2025-01-01"]}), encoding="utf-8")
+    cal_p.write_text(json.dumps({"calendar_sha256": "2" * 64}), encoding="utf-8")
+    cost_p.write_text(json.dumps({"sha256": "3" * 64}), encoding="utf-8")
+    spec_p.write_text(json.dumps({"sha256": "4" * 64}), encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    rc = exp.main([
+        "--mode", "ticks",
+        "--start-utc", "2025-01-01T00:00:00Z",
+        "--end-utc", "2025-01-02T00:00:00Z",
+        "--out-dir", str(out_dir),
+        "--backoff-sec", "0",
+        "--session-authority-json", str(sess_p),
+        "--calendar-authority-json", str(cal_p),
+        "--cost-authority-json", str(cost_p),
+        "--symbol-spec-authority-json", str(spec_p),
+    ])
+    assert rc == 0
+    manifest = json.loads((out_dir / "ticks" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["partitions"]["2025-01-01"]["status"] == "EMPTY_HOLIDAY"
+    assert manifest["metadata"]["authority_refs"] == {
+        "session_sha256": "1" * 64,
+        "calendar_sha256": "2" * 64,
+        "cost_sha256": "3" * 64,
+        "symbol_spec_sha256": "4" * 64,
+    }

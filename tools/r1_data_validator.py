@@ -43,6 +43,8 @@ LONDON_TZ = ZoneInfo("Europe/London")
 WARMUP_START_DATE = dt.date(2024, 7, 1)
 DEV_START = dt.datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
 DEV_END = dt.datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+REPO_TRUSTED_AUTHORITY_ROOT = Path(__file__).resolve().parents[1] / "docs" / "decisions"
+REPO_APPROVED_BROKER_PROBE_SHA256S: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -56,6 +58,7 @@ class ValidationReport:
     non_monotonic_ts: int = 0
     duplicate_ts_rows: int = 0
     timestamp_errors: int = 0
+    out_of_session_rows: int = 0
     unverified_empty_partitions: int = 0
     missing_partitions: int = 0
     extra_partitions: int = 0
@@ -169,6 +172,8 @@ def _verify_broker_probe_evidence(
         return False, ["trusted_authority_root must be outside data_dir"]
     except ValueError:
         pass
+    if trusted_authority_root.resolve() != REPO_TRUSTED_AUTHORITY_ROOT.resolve():
+        return False, ["trusted_authority_root is not the DO-approved repository trust boundary"]
     probe_errs = _verify_evidence_file_hash(
         broker_probe_evidence,
         sha_keys=("sha256",),
@@ -178,6 +183,8 @@ def _verify_broker_probe_evidence(
     )
     if probe_errs:
         return False, probe_errs
+    if str(broker_probe_evidence.get("sha256", "")).strip().lower() not in REPO_APPROVED_BROKER_PROBE_SHA256S:
+        return False, ["broker_probe_evidence sha256 is not registered in DO-approved probe registry"]
     probe_data, p_errs = _load_json_evidence(
         broker_probe_evidence["probe_path"], trusted_authority_root, "broker_probe_evidence"
     )
@@ -265,6 +272,35 @@ def _compute_wilder_atr_seed(bars: list[tuple[float, float, float, float]], peri
     for tr in trs[period:]:
         atr = ((atr * (period - 1)) + tr) / period
     return atr if (math.isfinite(atr) and atr > 0.0) else None
+
+
+def _is_in_active_ny_session(
+    utc_ms: int,
+    *,
+    sunday_open_ny_hour: int = 18,
+    rollover_ny_hour: int = 17,
+    early_close_times: dict[str, str] | None = None,
+) -> bool:
+    """Return True if utc_ms falls inside active 24/5 OANDA NY-close trading session."""
+    sec_part, ms_part = divmod(utc_ms, 1000)
+    u_dt = dt.datetime.fromtimestamp(sec_part, tz=UTC) + dt.timedelta(milliseconds=ms_part)
+    ny_dt = u_dt.astimezone(NY_TZ)
+    wd = ny_dt.weekday()
+    if wd == 5:
+        return False
+    if wd == 6 and ny_dt.hour < sunday_open_ny_hour:
+        return False
+    if wd == 4 and ny_dt.hour >= rollover_ny_hour:
+        return False
+    if wd < 4 and ny_dt.hour == rollover_ny_hour:
+        return False
+    if early_close_times:
+        ec = early_close_times.get(u_dt.date().isoformat())
+        if isinstance(ec, str) and ":" in ec:
+            hh, mm = (int(x) for x in ec.split(":"))
+            if u_dt.time() >= dt.time(hh, mm):
+                return False
+    return True
 
 
 def ny_trading_day_key(utc_ms: int) -> dt.date:
@@ -437,8 +473,20 @@ def _verify_symbol_spec_authority(
         ev_data, c_errs = _load_json_evidence(symbol_spec_authority["evidence_path"], base_dir, "symbol_spec_authority")
         errs.extend(c_errs)
         if ev_data is not None:
+            if "period" in ev_data and ev_data.get("period") != "2025":
+                errs.append(f"symbol_spec_authority evidence content period={ev_data.get('period')!r} != '2025'")
+            if "effective_from_utc" in ev_data or "effective_to_utc" in ev_data:
+                try:
+                    ef = parse_utc_iso(str(ev_data.get("effective_from_utc", "")))
+                    et = parse_utc_iso(str(ev_data.get("effective_to_utc", "")))
+                    if ef > DEV_START or et < DEV_END:
+                        errs.append("symbol_spec_authority evidence content effective period does not cover DEV 2025")
+                except ValueError:
+                    errs.append("symbol_spec_authority evidence content invalid effective period")
             if ev_data.get("symbol") != EXPECTED_SYMBOL:
                 errs.append(f"symbol_spec_authority evidence content symbol={ev_data.get('symbol')!r} != {EXPECTED_SYMBOL!r}")
+            if "currency" in ev_data and ev_data.get("currency") != EXPECTED_CURRENCY:
+                errs.append(f"symbol_spec_authority evidence content currency={ev_data.get('currency')!r} != {EXPECTED_CURRENCY!r}")
             for key, exp_val in EXPECTED_SYMBOL_SPEC.items():
                 if key in ev_data:
                     ev_val = ev_data[key]
@@ -484,6 +532,18 @@ def _verify_cost_authority(
         ev_data, c_errs = _load_json_evidence(cost_authority["evidence_path"], base_dir, "cost_authority")
         errs.extend(c_errs)
         if ev_data is not None:
+            if "period" in ev_data and ev_data.get("period") != "2025":
+                errs.append(f"cost_authority evidence content period={ev_data.get('period')!r} != '2025'")
+            if "effective_from_utc" in ev_data or "effective_to_utc" in ev_data:
+                try:
+                    ef = parse_utc_iso(str(ev_data.get("effective_from_utc", "")))
+                    et = parse_utc_iso(str(ev_data.get("effective_to_utc", "")))
+                    if ef > DEV_START or et < DEV_END:
+                        errs.append("cost_authority evidence content effective period does not cover DEV 2025")
+                except ValueError:
+                    errs.append("cost_authority evidence content invalid effective period")
+            if "symbol" in ev_data and ev_data.get("symbol") != EXPECTED_SYMBOL:
+                errs.append(f"cost_authority evidence content symbol={ev_data.get('symbol')!r} != {EXPECTED_SYMBOL!r}")
             for cost_field, expected_num in parsed_costs.items():
                 if cost_field not in ev_data:
                     errs.append(f"cost_authority evidence content missing {cost_field}")
@@ -554,6 +614,37 @@ def _verify_cost_authority(
                 except (json.JSONDecodeError, AttributeError):
                     m1_spread_ok = False
                     errs.append("cost_authority do_decision_path must be valid JSON decision artifact")
+        spread_errs = _verify_evidence_file_hash(
+            cost_authority,
+            sha_keys=("spread_table_sha256",),
+            path_key="spread_table_path",
+            name="cost_authority_spread_table",
+            base_dir=base_dir,
+        )
+        if spread_errs:
+            m1_spread_ok = False
+            errs.extend(spread_errs)
+        elif isinstance(cost_authority.get("spread_table_path"), str):
+            sp_data, sp_c_errs = _load_json_evidence(
+                cost_authority["spread_table_path"], base_dir, "cost_authority_spread_table"
+            )
+            if sp_c_errs or sp_data is None:
+                m1_spread_ok = False
+                errs.extend(sp_c_errs)
+            else:
+                if sp_data.get("symbol") != EXPECTED_SYMBOL:
+                    m1_spread_ok = False
+                    errs.append("cost_authority_spread_table symbol mismatch")
+                if sp_data.get("unit") not in ("points", "USD"):
+                    m1_spread_ok = False
+                    errs.append("cost_authority_spread_table missing valid unit ('points'|'USD')")
+                if not isinstance(sp_data.get("period"), str) or not sp_data["period"].strip():
+                    m1_spread_ok = False
+                    errs.append("cost_authority_spread_table missing non-empty period")
+                sp_samples = sp_data.get("hourly_spread_samples")
+                if not isinstance(sp_samples, dict) or sp_samples != cost_authority.get("hourly_spread_samples"):
+                    m1_spread_ok = False
+                    errs.append("cost_authority_spread_table hourly_spread_samples mismatch")
         samples = cost_authority.get("hourly_spread_samples")
         if not isinstance(samples, dict):
             m1_spread_ok = False
@@ -661,6 +752,35 @@ def _verify_session_authority(
                 ev_holidays = ev_data.get("verified_holidays", ev_data.get("holidays"))
                 if not isinstance(ev_holidays, list) or set(map(str, ev_holidays)) != set(map(str, holidays)):
                     errs.append("session_authority evidence content mismatch for verified_holidays")
+
+                # QA-F01: bind schedule fields and early-close claims to session evidence.
+                for sched_key, default_val in (("sunday_open_ny_hour", 18), ("rollover_ny_hour", 17)):
+                    if sched_key in session_authority or sched_key in ev_data:
+                        if session_authority.get(sched_key, default_val) != ev_data.get(sched_key, default_val):
+                            errs.append(f"session_authority {sched_key} does not match evidence")
+
+                ec_days = session_authority.get("early_close_days")
+                ec_times = session_authority.get("early_close_times")
+                if ec_days is not None:
+                    if not isinstance(ec_days, list) or ec_days != ev_data.get("early_close_days"):
+                        errs.append("session_authority early_close_days not verified by evidence")
+                if ec_times is not None:
+                    if not isinstance(ec_times, dict) or ec_times != ev_data.get("early_close_times"):
+                        errs.append("session_authority early_close_times not verified by evidence")
+                if ec_days is not None or ec_times is not None:
+                    days_set = set(map(str, ec_days or []))
+                    times_dict = ec_times if isinstance(ec_times, dict) else {}
+                    if days_set != set(times_dict.keys()):
+                        errs.append("session_authority early_close_days and early_close_times keys mismatch")
+                    for d_str, hhmm in times_dict.items():
+                        try:
+                            dt.date.fromisoformat(str(d_str))
+                            parts_t = str(hhmm).split(":")
+                            if len(parts_t) != 2:
+                                raise ValueError("bad hhmm")
+                            dt.time(int(parts_t[0]), int(parts_t[1]))
+                        except ValueError:
+                            errs.append(f"session_authority invalid early_close_times entry: {d_str!r}={hhmm!r}")
     return len(errs) == 0, errs
 
 
@@ -778,11 +898,18 @@ def validate_dataset(
     sess_ok, sess_errs = _verify_session_authority(session_authority, base_dir=data_dir)
     report.session_authority_ok = sess_ok
     report.authority_errors.extend(sess_errs)
-    verified_holidays = set((session_authority or {}).get("verified_holidays", []))
-    early_close_days = set(
-        (session_authority or {}).get("early_close_days", [])
-        or (session_authority or {}).get("early_closes", [])
-        or (session_authority or {}).get("early_close_holidays", [])
+    verified_holidays = set((session_authority or {}).get("verified_holidays", [])) if sess_ok else set()
+    sunday_open_ny_hour = int((session_authority or {}).get("sunday_open_ny_hour", 18)) if sess_ok else 18
+    rollover_ny_hour = int((session_authority or {}).get("rollover_ny_hour", 17)) if sess_ok else 17
+    early_close_times = (
+        (session_authority or {}).get("early_close_times", {})
+        if (sess_ok and isinstance((session_authority or {}).get("early_close_times"), dict))
+        else {}
+    )
+    early_close_days = (
+        set(map(str, (session_authority or {}).get("early_close_days", [])))
+        if (sess_ok and isinstance((session_authority or {}).get("early_close_days"), list))
+        else set()
     )
 
     # Partition continuity check across [2024-07-01, 2026-01-01) (549 UTC days)
@@ -849,6 +976,12 @@ def validate_dataset(
             )
             continue
         if status == "EMPTY_HOLIDAY":
+            if "fetched_count" in rec or "filtered_out_count" in rec:
+                fc = rec.get("fetched_count")
+                flc = rec.get("filtered_out_count")
+                if isinstance(fc, bool) or not isinstance(fc, int) or fc < 0 or isinstance(flc, bool) or not isinstance(flc, int) or flc < 0 or fc != flc:
+                    report.manifest_ok = False
+                    report.manifest_errors.append(f"Partition {part_id} empty fetch reconciliation mismatch")
             try:
                 part_date = dt.date.fromisoformat(part_id)
             except ValueError:
@@ -944,6 +1077,20 @@ def validate_dataset(
                 else:
                     row_ohlc = (o, h, l, c)
 
+            in_session = _is_in_active_ny_session(
+                utc_ms,
+                sunday_open_ny_hour=sunday_open_ny_hour,
+                rollover_ny_hour=rollover_ny_hour,
+                early_close_times=early_close_times,
+            )
+            if not in_session:
+                report.out_of_session_rows += 1
+                if report.out_of_session_rows <= 10:
+                    report.coverage_errors.append(
+                        f"Partition {part_id} out-of-session row utc_ms={utc_ms}"
+                    )
+                continue
+
             if utc_ms < dev_start_ms:
                 d1_day = ny_trading_day_key(utc_ms)
                 ny_dt = dt.datetime.fromtimestamp(utc_ms / 1000.0, tz=UTC).astimezone(NY_TZ)
@@ -982,15 +1129,30 @@ def validate_dataset(
             report.manifest_errors.append(
                 f"Partition {part_id} row_count mismatch: manifest={rec.get('row_count')} actual={part_rows}"
             )
+        if "fetched_count" in rec or "filtered_out_count" in rec:
+            fc = rec.get("fetched_count")
+            flc = rec.get("filtered_out_count")
+            if (
+                isinstance(fc, bool)
+                or not isinstance(fc, int)
+                or fc < 0
+                or isinstance(flc, bool)
+                or not isinstance(flc, int)
+                or flc < 0
+                or fc != flc + part_rows
+            ):
+                report.manifest_ok = False
+                report.manifest_errors.append(
+                    f"Partition {part_id} fetch accounting mismatch: fetched={fc!r} != filtered={flc!r} + actual={part_rows}"
+                )
+            elif flc > 0:
+                reasons = rec.get("filter_reasons")
+                if not isinstance(reasons, dict) or sum(v for v in reasons.values() if isinstance(v, int) and not isinstance(v, bool)) != flc:
+                    report.manifest_ok = False
+                    report.manifest_errors.append(f"Partition {part_id} filter_reasons sum mismatch")
 
     # Require >= 101 complete D1 days (every expected NY 17:00 session M15 bucket present, excluding partial boundary bars)
     # and >= 201 M15 bars, with real prevClose from latest expected warm-up trading day & Wilder ATR seeds.
-    sunday_open_ny_hour = int((session_authority or {}).get("sunday_open_ny_hour", 18))
-    rollover_ny_hour = int((session_authority or {}).get("rollover_ny_hour", 17))
-    early_close_times = (session_authority or {}).get("early_close_times", {})
-    if not isinstance(early_close_times, dict):
-        early_close_times = {}
-
     complete_d1_set: set[dt.date] = set()
     partial_boundary_days: set[dt.date] = set()
     for d1_day in warmup_d1_ohlc:
@@ -1220,6 +1382,7 @@ def validate_dataset(
         and report.negative_spreads == 0
         and report.non_monotonic_ts == 0
         and report.timestamp_errors == 0
+        and report.out_of_session_rows == 0
         and report.prev_close_ready
         and report.atr_d1_seed_ready
         and report.atr_m15_seed_ready

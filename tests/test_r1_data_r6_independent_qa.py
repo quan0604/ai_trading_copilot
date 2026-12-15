@@ -120,7 +120,6 @@ def test_independent_synthetic_positive(independent_data):
     assert result.verdict == "SYNTHETIC_VALIDATED_TICKS", (result.coverage_errors[:5], result.authority_errors[:5], result.manifest_errors[:5])
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F01: schedule fields are not bound to session evidence")
 def test_session_schedule_must_match_evidence(independent_data):
     data, kwargs = independent_data
     forged = {**kwargs["session_authority"], "early_close_times": {"2024-07-02": "00:15"}, "sunday_open_ny_hour": 0}
@@ -128,7 +127,6 @@ def test_session_schedule_must_match_evidence(independent_data):
     assert not ok, f"Unverified schedule accepted: {errors}"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F01: early-close claims lack evidence validation")
 def test_early_close_exemption_requires_evidence(independent_data):
     data, kwargs = independent_data
     forged = {**kwargs["session_authority"], "early_close_days": ["2025-01-02"], "early_close_times": {"2025-01-02": "12:00"}}
@@ -173,7 +171,6 @@ def mutate_partition(data, day, edit):
         manifest_path.write_bytes(original_manifest)
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F01: unproven early close bypasses DEV coverage")
 def test_unproven_early_close_cannot_bypass_dev_coverage(independent_data):
     data, kwargs = independent_data
     day = "2025-01-02"
@@ -187,7 +184,6 @@ def test_unproven_early_close_cannot_bypass_dev_coverage(independent_data):
     assert result.verdict == "DATA_PARTIAL", (result.verdict, result.coverage_errors[:3], result.authority_errors[:3])
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F02: break ticks contaminate D1 ATR")
 def test_outside_session_tick_cannot_change_warmup_atr(independent_data):
     data, kwargs = independent_data
     baseline = val.validate_dataset(data, "ticks", **kwargs, validation_mode="synthetic")
@@ -207,7 +203,6 @@ def test_outside_session_tick_cannot_change_warmup_atr(independent_data):
     assert result.verdict == "DATA_PARTIAL" or result.warmup_atr_d1_seed == pytest.approx(baseline.warmup_atr_d1_seed), (result.verdict, result.warmup_atr_d1_seed, baseline.warmup_atr_d1_seed)
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F03: cost evidence period is not checked")
 def test_cost_evidence_must_cover_claimed_historical_period(independent_data, tmp_path):
     _, kwargs = independent_data
     cost = dict(kwargs["cost_authority"])
@@ -218,7 +213,6 @@ def test_cost_evidence_must_cover_claimed_historical_period(independent_data, tm
     assert not ok, errors
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F04: fetch accounting is not checked by validator")
 def test_manifest_fetch_accounting_must_reconcile(independent_data):
     data, kwargs = independent_data
     path = data / "ticks" / "manifest.json"
@@ -234,7 +228,6 @@ def test_manifest_fetch_accounting_must_reconcile(independent_data):
     assert result.verdict == "DATA_PARTIAL", result.verdict
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F05: caller-controlled root can impersonate trusted authority")
 def test_caller_supplied_root_cannot_authenticate_fabricated_broker_probe(independent_data, tmp_path):
     data, kwargs = independent_data
     manifest_path = data / "ticks" / "manifest.json"
@@ -253,7 +246,6 @@ def test_caller_supplied_root_cannot_authenticate_fabricated_broker_probe(indepe
     assert result.verdict == "DATA_PARTIAL", (result.verdict, result.readiness_scope)
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F06: M1 spread counts have no source evidence")
 def test_m1_spread_requires_source_evidence_not_just_counts(independent_data, tmp_path):
     _, kwargs = independent_data
     data_root = tmp_path / "data"

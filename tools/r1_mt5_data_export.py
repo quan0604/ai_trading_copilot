@@ -775,6 +775,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-retries", type=int, default=3)
     p.add_argument("--backoff-sec", type=float, default=2.0)
     p.add_argument("--no-compress", action="store_true")
+    p.add_argument("--session-authority-json", default=None)
+    p.add_argument("--calendar-authority-json", default=None)
+    p.add_argument("--cost-authority-json", default=None)
+    p.add_argument("--symbol-spec-authority-json", default=None)
     return p
 
 
@@ -795,6 +799,27 @@ def main(argv: list[str] | None = None) -> int:
 
     import MetaTrader5 as mt5  # imported lazily for offline testability
 
+    verified_holidays: set[str] | None = None
+    authority_refs: dict[str, Any] = {}
+    if args.session_authority_json:
+        sess_obj = json.loads(Path(args.session_authority_json).read_text(encoding="utf-8"))
+        if isinstance(sess_obj.get("verified_holidays"), list):
+            verified_holidays = {str(d) for d in sess_obj["verified_holidays"]}
+        if sess_obj.get("sha256"):
+            authority_refs["session_sha256"] = sess_obj["sha256"]
+    if args.calendar_authority_json:
+        cal_obj = json.loads(Path(args.calendar_authority_json).read_text(encoding="utf-8"))
+        if cal_obj.get("calendar_sha256"):
+            authority_refs["calendar_sha256"] = cal_obj["calendar_sha256"]
+    if args.cost_authority_json:
+        cost_obj = json.loads(Path(args.cost_authority_json).read_text(encoding="utf-8"))
+        if cost_obj.get("sha256"):
+            authority_refs["cost_sha256"] = cost_obj["sha256"]
+    if args.symbol_spec_authority_json:
+        spec_obj = json.loads(Path(args.symbol_spec_authority_json).read_text(encoding="utf-8"))
+        if spec_obj.get("sha256"):
+            authority_refs["symbol_spec_sha256"] = spec_obj["sha256"]
+
     manifest = run_export(
         mt5,
         symbol=args.symbol,
@@ -805,6 +830,8 @@ def main(argv: list[str] | None = None) -> int:
         max_retries=args.max_retries,
         backoff_sec=args.backoff_sec,
         compress=not args.no_compress,
+        verified_holidays=verified_holidays,
+        authority_refs=authority_refs or None,
         logger=logger,
     )
     parts = manifest.get("partitions", {})
