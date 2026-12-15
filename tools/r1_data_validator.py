@@ -579,27 +579,29 @@ def _verify_spread_measurements(table: dict[str, Any], authority: dict[str, Any]
     by_hour: dict[str, list[float]] = defaultdict(list)
     months: set[int] = set()
     seen: set[str] = set()
-    seen_measurements: dict[tuple[dt.datetime, float, float], dict[str, Any]] = {}
     source_records: dict[str, dict[str, Any]] = {}
     used_sequences: set[str] = set()
-    # Only a separately approved source artifact can establish distinct source sequences.
     source_sha = table.get("source_evidence_sha256")
-    if isinstance(source_sha, str) and source_sha.lower() in REPO_APPROVED_SPREAD_SOURCE_SHA256S:
-        hash_errors = _verify_evidence_file_hash(
-            table, sha_keys=("source_evidence_sha256",), path_key="source_evidence_path",
-            name="spread_source", base_dir=REPO_TRUSTED_AUTHORITY_ROOT)
-        if not hash_errors:
-            source, load_errors = _load_json_evidence(
-                table["source_evidence_path"], REPO_TRUSTED_AUTHORITY_ROOT, "spread_source")
-            if (not load_errors and source and source.get("symbol") == EXPECTED_SYMBOL
-                    and source.get("server") == EXPECTED_SERVER and source.get("source") == table.get("source")
-                    and isinstance(source.get("measurements"), list)):
-                for item in source["measurements"]:
-                    if isinstance(item, dict) and isinstance(item.get("source_sequence"), str):
-                        seq = item["source_sequence"]
-                        if seq in source_records:
-                            return errors + ["cost_authority_spread_table duplicate source sequence"]
-                        source_records[seq] = item
+    if not isinstance(source_sha, str) or source_sha.lower() not in REPO_APPROVED_SPREAD_SOURCE_SHA256S:
+        return errors + ["cost_authority_spread_table source hash is not registered"]
+    hash_errors = _verify_evidence_file_hash(
+        table, sha_keys=("source_evidence_sha256",), path_key="source_evidence_path",
+        name="spread_source", base_dir=REPO_TRUSTED_AUTHORITY_ROOT)
+    if hash_errors:
+        return errors + hash_errors
+    source, load_errors = _load_json_evidence(
+        table["source_evidence_path"], REPO_TRUSTED_AUTHORITY_ROOT, "spread_source")
+    if (load_errors or not source or source.get("symbol") != EXPECTED_SYMBOL
+            or source.get("server") != EXPECTED_SERVER or source.get("source") != table.get("source")
+            or not isinstance(source.get("measurements"), list)):
+        return errors + ["cost_authority_spread_table source identity or measurements invalid"] + load_errors
+    for item in source["measurements"]:
+        if not isinstance(item, dict):
+            return errors + ["cost_authority_spread_table invalid source record"]
+        seq = item.get("source_sequence")
+        if not isinstance(seq, str) or not seq.strip() or seq in source_records:
+            return errors + ["cost_authority_spread_table missing or duplicate source sequence"]
+        source_records[seq] = item
     for q in quotes:
         try:
             if not isinstance(q, dict):
@@ -614,19 +616,14 @@ def _verify_spread_measurements(table: dict[str, Any], authority: dict[str, Any]
             ask = _parse_finite_float(q["ask"]) if not isinstance(q["ask"], bool) else None
             if bid is None or ask is None or bid <= 0 or ask < bid:
                 raise ValueError
-            key = (stamp, bid, ask)
             seq = q.get("source_sequence")
             source_row = source_records.get(seq) if isinstance(seq, str) else None
-            independently_identified = (source_row is not None and seq not in used_sequences
-                and source_row.get("utc") == q["utc"] and source_row.get("bid") == q["bid"]
-                and source_row.get("ask") == q["ask"])
-            if key in seen_measurements:
-                previous = seen_measurements[key]
-                if not independently_identified or not previous.get("_independently_identified"):
-                    return errors + ["cost_authority_spread_table duplicate timestamp/bid/ask without independent source identity"]
-            if independently_identified:
-                used_sequences.add(seq)
-            seen_measurements[key] = {"_independently_identified": independently_identified}
+            if (not source_row or seq in used_sequences or source_row.get("utc") != q["utc"]
+                    or isinstance(source_row.get("bid"), bool) or isinstance(source_row.get("ask"), bool)
+                    or _parse_finite_float(source_row.get("bid")) != bid
+                    or _parse_finite_float(source_row.get("ask")) != ask):
+                return errors + ["cost_authority_spread_table duplicate or mismatched source sequence/measurement"]
+            used_sequences.add(seq)
             seen.add(quote_id)
             months.add(stamp.month)
             spread = (ask - bid) / float(EXPECTED_SYMBOL_SPEC["point"]) if table.get("unit") == "points" else ask - bid

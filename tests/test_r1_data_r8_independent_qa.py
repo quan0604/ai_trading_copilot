@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import pytest
 
 from test_r1_data_r6_independent_qa import independent_data, mutate_partition, digest, write_json
-from test_r1_data_r7_independent_qa import make_m1_cost
+from test_r1_data_r7_independent_qa import make_m1_cost, bind_synthetic_spread, approve_m1_spread
 import r1_data_validator as val
 import r1_mt5_data_export as exp
 
@@ -75,6 +75,7 @@ def test_early_close_requires_final_minute_and_accepts_valid_quote(independent_d
 def test_spread_duplicate_measurements_with_relabelled_ids(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
+    approve_m1_spread(cost, data, root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
     ok, spread_ok, errors = val._verify_cost_authority(cost, "m1", base_dir=data, trusted_authority_root=root)
@@ -282,6 +283,7 @@ def test_broker_registry_checks_registered_hash_and_manifest(independent_data, t
 def test_m1_registry_checks_only_registered_decision(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
+    approve_m1_spread(cost, data, root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset())
     ok, spread_ok, errors = val._verify_cost_authority(cost, "m1", base_dir=data, trusted_authority_root=root)
@@ -290,9 +292,10 @@ def test_m1_registry_checks_only_registered_decision(independent_data, tmp_path,
     ok, spread_ok, errors = val._verify_cost_authority(cost, "m1", base_dir=data, trusted_authority_root=root)
     assert ok and spread_ok, errors
 
-def test_spread_golden_median_and_duplicate_id(independent_data, tmp_path):
+def test_spread_golden_median_and_duplicate_id(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
-    cost, data, _ = make_m1_cost(kwargs, tmp_path)
+    cost, data, root = make_m1_cost(kwargs, tmp_path)
+    monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
     table = json.loads((data / "spread.json").read_text(encoding="utf-8"))
     hour = [q for q in table["measurements"] if q["utc"][11:13] == "14"]
     assert len(hour) == 30
@@ -300,6 +303,7 @@ def test_spread_golden_median_and_duplicate_id(independent_data, tmp_path):
         q["bid"] = 2000.0
         q["ask"] = 2000.25 if i < 15 else 2000.75
     table["hourly_spread_medians"]["14"] = 0.5
+    bind_synthetic_spread(table, root, monkeypatch)
     assert val._verify_spread_measurements(table, cost) == []
     table["hourly_spread_medians"]["14"] = 0.25
     assert any("median mismatch for hour 14" in e for e in val._verify_spread_measurements(table, cost))
@@ -379,19 +383,15 @@ def test_duplicate_spread_requires_registered_source_sequences(independent_data,
     cost, data, root = make_m1_cost(kwargs, tmp_path)
     table = json.loads((data / "spread.json").read_text(encoding="utf8"))
     first, second = table["measurements"][:2]
-    second["utc"] = first["utc"]
-    first["source_sequence"], second["source_sequence"] = "source-1", "source-2"
-    assert any("duplicate" in e for e in val._verify_spread_measurements(table, cost))
-    records = [{k: q[k] for k in ("source_sequence", "utc", "bid", "ask")} for q in (first, second)]
-    source = {"symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER,
-              "source": table["source"], "measurements": records}
-    sha = write_json(root / "source.json", source)
-    table.update(source_evidence_path="source.json", source_evidence_sha256=sha)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
-    monkeypatch.setattr(val, "REPO_APPROVED_SPREAD_SOURCE_SHA256S", frozenset({sha}))
-    assert val._verify_spread_measurements(table, cost) == []
-    second["source_sequence"] = "source-1"
+    bind_synthetic_spread(table, root, monkeypatch)
+    second["utc"] = first["utc"]
     assert any("duplicate" in e for e in val._verify_spread_measurements(table, cost))
+    bind_synthetic_spread(table, root, monkeypatch)
+    assert val._verify_spread_measurements(table, cost) == []
+    second["source_sequence"] = first["source_sequence"]
+    assert any("duplicate" in e for e in val._verify_spread_measurements(table, cost))
+
 
 
 @pytest.mark.parametrize("stamp,known,valid", [

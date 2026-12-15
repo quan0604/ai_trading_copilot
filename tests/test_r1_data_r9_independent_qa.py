@@ -41,8 +41,6 @@ class UnexpectedSourceAcceptance(AssertionError):
     """Only the targeted false acceptance may be expected to fail."""
 
 
-@pytest.mark.xfail(strict=True, raises=UnexpectedSourceAcceptance,
-                   reason="R9-QA-F01: claimed source does not bind all measurements")
 @pytest.mark.parametrize("mutation", ["different_price", "unknown_sequence", "reused_sequence",
                                       "unregistered_hash", "corrupt_source", "wrong_source_identity", "missing_source"])
 def test_registered_spread_source_must_bind_every_claim(registered_spread, monkeypatch, mutation):

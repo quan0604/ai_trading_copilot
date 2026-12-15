@@ -122,6 +122,24 @@ def make_m1_cost(kwargs, tmp_path):
     return cost, data, root
 
 
+def bind_synthetic_spread(table, root, monkeypatch):
+    """Build an independently registered synthetic source for positive controls."""
+    for i, quote in enumerate(table["measurements"]):
+        quote["source_sequence"] = f"seq-{i}"
+    source = {"symbol": table["symbol"], "server": table["server"], "source": table["source"],
+              "measurements": [{k: q[k] for k in ("source_sequence", "utc", "bid", "ask")}
+                               for q in table["measurements"]]}
+    sha = write_json(root / "spread-source.json", source)
+    table.update(source_evidence_path="spread-source.json", source_evidence_sha256=sha)
+    monkeypatch.setattr(val, "REPO_APPROVED_SPREAD_SOURCE_SHA256S", frozenset({sha}))
+
+
+def approve_m1_spread(cost, data, root, monkeypatch):
+    table = json.loads((data / cost["spread_table_path"]).read_text(encoding="utf8"))
+    bind_synthetic_spread(table, root, monkeypatch)
+    cost["spread_table_sha256"] = write_json(data / cost["spread_table_path"], table)
+
+
 def test_m1_decision_requires_repo_trust_boundary(independent_data, tmp_path):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
@@ -133,6 +151,7 @@ def test_m1_decision_requires_repo_trust_boundary(independent_data, tmp_path):
 def test_spread_requires_2026_source_and_actual_samples(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
+    approve_m1_spread(cost, data, root, monkeypatch)
     # Isolate spread validation from the separate trust-root finding.
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
@@ -147,6 +166,7 @@ def test_spread_requires_2026_source_and_actual_samples(independent_data, tmp_pa
 def test_spread_counts_without_measurements_are_not_provenance(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
+    approve_m1_spread(cost, data, root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
     # Remove actual measurements from an otherwise valid spread artifact.
@@ -186,6 +206,7 @@ def test_export_cli_rejects_unverified_holiday_before_writing(tmp_path, monkeypa
 def test_synthetic_m1_contract_positive_and_tampered_median(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
+    approve_m1_spread(cost, data, root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
     ok, spread_ok, errors = val._verify_cost_authority(cost, "m1", base_dir=data, trusted_authority_root=root)
@@ -246,6 +267,7 @@ def test_partition_entrypoint_rejects_missing_authority_before_io(tmp_path):
 def test_m1_requires_registered_decision_even_at_repository_root(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
+    approve_m1_spread(cost, data, root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
     ok, spread_ok, errors = val._verify_cost_authority(cost, "m1", base_dir=data, trusted_authority_root=root)
     assert not ok and not spread_ok

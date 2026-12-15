@@ -871,6 +871,7 @@ def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode:
     data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / mode, mode)
     trusted_root = tmp_path / f"{mode}_trusted"
     cost = _make_cost_authority(data_dir, trusted_root=trusted_root)
+    _approve_test_spread(cost, data_dir, trusted_root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", trusted_root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
     rep = val.validate_dataset(
@@ -1067,6 +1068,15 @@ def _make_symbol_spec_authority(root: Path | None = None, **overrides: Any) -> d
     return spec
 
 
+def _approve_test_spread(cost, data, root, monkeypatch):
+    from test_r1_data_r7_independent_qa import bind_synthetic_spread
+    path = data / cost["spread_table_path"]
+    table = json.loads(path.read_text(encoding="utf8"))
+    bind_synthetic_spread(table, root, monkeypatch)
+    path.write_text(json.dumps(table, sort_keys=True), encoding="utf8")
+    cost["spread_table_sha256"] = exp.sha256_file(path)
+
+
 def _make_cost_authority(root: Path | None = None, *, trusted_root: Path | None = None, **overrides: Any) -> dict[str, Any]:
     sha = "d" * 64
     ev_path = "cost_evidence.json"
@@ -1184,6 +1194,7 @@ def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insuf
     insufficient_samples["14"] = 29
     low_root = tmp_path / "low_trusted"
     low_cost = _make_cost_authority(data_dir, trusted_root=low_root, hourly_spread_samples=insufficient_samples)
+    _approve_test_spread(low_cost, data_dir, low_root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", low_root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({low_cost["do_decision_sha256"]}))
     rep_low_spread = val.validate_dataset(
@@ -1201,6 +1212,7 @@ def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insuf
     # 4. >= 30 samples on all active hours (0..21, 23) passes synthetic validation
     trusted_root = tmp_path / "m1_full_trusted"
     cost = _make_cost_authority(data_dir, trusted_root=trusted_root)
+    _approve_test_spread(cost, data_dir, trusted_root, monkeypatch)
     monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", trusted_root)
     monkeypatch.setattr(val, "REPO_APPROVED_M1_DECISION_SHA256S", frozenset({cost["do_decision_sha256"]}))
     rep_ok = val.validate_dataset(
