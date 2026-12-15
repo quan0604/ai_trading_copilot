@@ -2,6 +2,23 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R9] 2026-12-15 — Focused QA Closure
+
+Theo R1-DO-019, sửa coverage H1 W=4, kiểm định danh độc lập cho spread trùng, dùng chung Calendar PIT và ràng buộc ngoại lệ session với registry DO. Chuyển bốn xfail thành test bắt buộc. Registry thực giữ rỗng. Báo cáo tại `docs/reviews/R1-DATA-002-R9_REMEDIATION_REPORT.md`.
+
+SHA-256 blob Git chuẩn hóa LF.
+
+| File | Trước | Sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | `7b75639197f1a3f9ece5ba425ef50a0bb06c83cbfa94d39d04a771d351345b70` | `d2c8d9513592172256c49e4d222671e8efef269a158c0831efa7158ca54dadbb` |
+| `tools/r1_mt5_data_export.py` | `4fb534f62cdeee54171660b23f98da6765f06a6f5aaec4377e6add8a6f19e9b1` | `3a6cff59ad6b6adeb43c9dd7ed38f22d3a6abb198b2b9766fa10bd0ddcbf9d2c` |
+| `tests/test_r1_data_export.py` | `f8c967ff399b6d0fc64b7cbfa4ba135a1b7595eccd3bc101daa697ae185f20fe` | `713f7c079cfe830a2f2c87c19c5be2e076c404e37f53fcc7fc6744e1fdd8c7bb` |
+| `tests/test_r1_data_r7_independent_qa.py` | `157d596f1930c3e17862ee4979d2328c8b2f9bfcfe239b8572130062ed0a264b` | `16da4790d644fc7c2e66b5c16dc18cb939b2c078e2ea3161e2cdcf2600348cec` |
+| `tests/test_r1_data_r8_independent_qa.py` | `d2a2b4b12f313944b434bed04df318a0265bfff7eadcbde2ae827f89dda905c7` | `172bfa2126dc99550e2726cf1fb45746643a3642817fc6beb555e5863ce691b2` |
+| `CHANGELOG.md` | `bae3d6fa0b28080843911f8f48d991b4ce9cb45df1e3ed479d1c5db9d398f68c` | Xem commit |
+| `docs/reviews/R1-DATA-002-R9_REMEDIATION_REPORT.md` | Mới | Xem commit |
+
+
 ## [R1-DATA-002-R8-QA-REPORT] 2026-12-15 — Bàn giao báo cáo độc lập
 
 Bàn giao verdict REMEDIATION_REQUIRED cho Decision Owner. Bốn finding còn mở để xem xét, P01 chưa nghiệm thu.
