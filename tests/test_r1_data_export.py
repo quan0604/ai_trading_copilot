@@ -622,3 +622,170 @@ def test_f10_m1_blocks_nonfinite_nonpositive_and_invalid_ohlc(tmp_path: Path, oh
     )
     assert rep.invalid_quotes > 0
     assert rep.verdict != "DATA_READY_M1_FALLBACK"
+
+
+def _write_250d_usd_calendar(cal_csv: Path) -> Path:
+    cal_lines = ["event_id,occurrence_id,event_name,currency,importance,utc_iso"]
+    cal_start = dt.datetime(2025, 1, 2, 13, 30, tzinfo=UTC)
+    for i in range(260):
+        c_dt = cal_start + dt.timedelta(days=i)
+        cal_lines.append(f"{i},{i},Evt,USD,HIGH,{c_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}")
+    cal_csv.write_text("\n".join(cal_lines) + "\n", encoding="utf-8")
+    return cal_csv
+
+
+def _format_csv_row(mode: str, seq: int, utc_dt: dt.datetime) -> str:
+    utc_ms = exp.datetime_to_utc_ms(utc_dt)
+    srv_ms = exp.utc_ms_to_server_epoch_ms(utc_ms)
+    _, offset_h = exp.server_epoch_ms_to_utc_ms(srv_ms)
+    utc_iso = utc_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    if mode == "ticks":
+        return f"{seq},{srv_ms},{utc_ms},{utc_iso},{offset_h},2650.10,2650.40,2650.10,0,0.0,6"
+    return f"{seq},{srv_ms // 1000},{utc_ms},{utc_iso},{offset_h},2650.0,2651.0,2649.5,2650.5,42,320,0"
+
+
+def _write_full_synthetic_dataset(
+    root: Path,
+    mode: str,
+    *,
+    drop_h2_on: dt.date | None = None,
+) -> tuple[Path, Path]:
+    """Generate complete [2024-07-01, 2026-01-01) partitions for positive/outage tests."""
+    part_dir = root / mode
+    part_dir.mkdir(parents=True, exist_ok=True)
+    header = (
+        "seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags"
+        if mode == "ticks"
+        else "seq_idx,raw_ts_s,utc_ts_ms,utc_iso,server_offset_h,open,high,low,close,tick_volume,spread,real_volume"
+    )
+    hours = (0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 23)
+    partitions: dict[str, dict] = {}
+    cur = dt.date(2024, 7, 1)
+    end = dt.date(2026, 1, 1)
+    while cur < end:
+        part_id = cur.isoformat()
+        next_day = cur + dt.timedelta(days=1)
+        start_utc = f"{part_id}T00:00:00Z"
+        end_utc = f"{next_day.isoformat()}T00:00:00Z"
+        if cur.weekday() >= 5:
+            partitions[part_id] = {
+                "status": "EMPTY_HOLIDAY",
+                "start_utc": start_utc,
+                "end_utc": end_utc,
+                "row_count": 0,
+            }
+        else:
+            csv_path = part_dir / f"{part_id}.csv"
+            rows = [header]
+            seq = 0
+            for hr in hours:
+                if drop_h2_on == cur and 7 <= hr < 17:
+                    continue
+                row_dt = dt.datetime(cur.year, cur.month, cur.day, hr, 0, tzinfo=UTC)
+                rows.append(_format_csv_row(mode, seq, row_dt))
+                seq += 1
+            csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            partitions[part_id] = {
+                "status": "VERIFIED",
+                "relative_path": f"{mode}/{part_id}.csv",
+                "sha256": exp.sha256_file(csv_path),
+                "start_utc": start_utc,
+                "end_utc": end_utc,
+                "row_count": seq,
+            }
+        cur = next_day
+
+    manifest = {
+        "metadata": {"timestamp_basis": exp.TIMESTAMP_BASIS},
+        "partitions": partitions,
+    }
+    (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    cal_csv = _write_250d_usd_calendar(root / "cal.csv")
+    return root, cal_csv
+
+
+def test_f11_rejects_sparse_12_month_and_sparse_warmup_mocks(tmp_path: Path):
+    # 1. 222-row combined false-positive mock:
+    #    210 12h-spaced rows in 2024-H2 + 12 monthly 00:00Z rows in 2025 + missing partitions.
+    sparse_dir = tmp_path / "sparse"
+    part_dir = sparse_dir / "ticks"
+    part_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = part_dir / "2024-09-15.csv"
+    rows = ["seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags"]
+    seq = 0
+    base_2024 = dt.datetime(2024, 9, 15, 0, 0, tzinfo=UTC)
+    for d_idx in range(105):
+        day_dt = base_2024 + dt.timedelta(days=d_idx)
+        for hr in (0, 12):
+            rows.append(_format_csv_row("ticks", seq, day_dt + dt.timedelta(hours=hr)))
+            seq += 1
+    for month in range(1, 13):
+        rows.append(_format_csv_row("ticks", seq, dt.datetime(2025, month, 1, 0, 0, tzinfo=UTC)))
+        seq += 1
+    assert seq == 222
+    csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    manifest = {
+        "metadata": {"timestamp_basis": exp.TIMESTAMP_BASIS},
+        "partitions": {
+            "2024-09-15": {
+                "status": "VERIFIED",
+                "relative_path": "ticks/2024-09-15.csv",
+                "sha256": exp.sha256_file(csv_path),
+                "start_utc": "2024-09-15T00:00:00Z",
+                "end_utc": "2026-01-01T00:00:00Z",
+            }
+        },
+    }
+    (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    cal_csv = _write_250d_usd_calendar(sparse_dir / "cal.csv")
+
+    rep_sparse = val.validate_dataset(
+        sparse_dir,
+        "ticks",
+        calendar_csv=cal_csv,
+        calendar_point_in_time_verified=True,
+    )
+    assert rep_sparse.verdict != "DATA_READY_REAL_TICKS"
+    assert rep_sparse.missing_partitions > 0
+    assert len(rep_sparse.coverage_errors) > 0
+    assert rep_sparse.prev_close_ready is False
+    assert rep_sparse.atr_d1_seed_ready is False
+
+    # 2. Mid-session outage: drop H2 window on a trading weekday (2025-06-03)
+    outage_dir, outage_cal = _write_full_synthetic_dataset(
+        tmp_path / "outage",
+        "ticks",
+        drop_h2_on=dt.date(2025, 6, 3),
+    )
+    rep_outage = val.validate_dataset(
+        outage_dir,
+        "ticks",
+        calendar_csv=outage_cal,
+        calendar_point_in_time_verified=True,
+    )
+    assert len(rep_outage.coverage_errors) > 0
+    assert not rep_outage.verdict.startswith("DATA_READY")
+
+
+@pytest.mark.parametrize(
+    "mode,expected_verdict",
+    [
+        ("ticks", "DATA_READY_REAL_TICKS"),
+        ("m1", "DATA_READY_M1_FALLBACK"),
+    ],
+)
+def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode: str, expected_verdict: str):
+    data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / mode, mode)
+    rep = val.validate_dataset(
+        data_dir,
+        mode,
+        calendar_csv=cal_csv,
+        calendar_point_in_time_verified=True,
+    )
+    assert rep.missing_partitions == 0
+    assert rep.coverage_errors == []
+    assert rep.prev_close_ready is True
+    assert rep.atr_d1_seed_ready is True
+    assert rep.atr_m15_seed_ready is True
+    assert rep.warmup_ok is True
+    assert rep.verdict == expected_verdict

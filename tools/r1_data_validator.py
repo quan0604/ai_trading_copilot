@@ -32,8 +32,10 @@ from r1_mt5_data_export import (
 
 UTC = dt.timezone.utc
 NY_TZ = ZoneInfo("America/New_York")
+WARMUP_START_DATE = dt.date(2024, 7, 1)
 DEV_START = dt.datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
 DEV_END = dt.datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+MIN_DEV_TRADING_DAYS = 245
 
 
 @dataclass
@@ -48,8 +50,13 @@ class ValidationReport:
     duplicate_ts_rows: int = 0
     timestamp_errors: int = 0
     unverified_empty_partitions: int = 0
+    missing_partitions: int = 0
+    coverage_errors: list[str] = field(default_factory=list)
     warmup_d1_count: int = 0
     warmup_m15_count: int = 0
+    prev_close_ready: bool = False
+    atr_d1_seed_ready: bool = False
+    atr_m15_seed_ready: bool = False
     warmup_ok: bool = False
     dev_months_covered: int = 0
     dev_trading_days: int = 0
@@ -147,13 +154,14 @@ def validate_dataset(
             )
     partitions = manifest.get("partitions", {})
 
-    warmup_d1_days: set[dt.date] = set()
+    warmup_d1_hours: dict[dt.date, set[int]] = defaultdict(set)
+    warmup_d1_m15: dict[dt.date, set[int]] = defaultdict(set)
     warmup_m15_buckets: set[int] = set()
     dev_months: set[str] = set()
     dev_days: set[dt.date] = set()
     dev_hours: dict[int, set[dt.date]] = defaultdict(set)
-    h1_days: set[dt.date] = set()
-    h2_days: set[dt.date] = set()
+    h1_m5_buckets: dict[dt.date, set[int]] = defaultdict(set)
+    h2_m15_buckets: dict[dt.date, set[int]] = defaultdict(set)
     exit_20z_days: set[dt.date] = set()
 
     dev_start_ms = int(DEV_START.timestamp() * 1000)
@@ -162,6 +170,23 @@ def validate_dataset(
     prev_utc_ms: int | None = None
     prev_seq: int | None = None
     verified_holidays = set((session_authority or {}).get("verified_holidays", []))
+    early_close_days = set(
+        (session_authority or {}).get("early_close_days", [])
+        or (session_authority or {}).get("early_closes", [])
+        or (session_authority or {}).get("early_close_holidays", [])
+    )
+
+    # Partition continuity check across [2024-07-01, 2026-01-01) (549 UTC days)
+    cur_date = WARMUP_START_DATE
+    end_date = DEV_END.date()
+    while cur_date < end_date:
+        if cur_date.isoformat() not in partitions:
+            report.missing_partitions += 1
+        cur_date += dt.timedelta(days=1)
+    if report.missing_partitions > 0:
+        report.coverage_errors.append(
+            f"Missing {report.missing_partitions} partitions in [2024-07-01, 2026-01-01)"
+        )
 
     for part_id in sorted(partitions.keys()):
         rec = partitions[part_id]
@@ -264,8 +289,11 @@ def validate_dataset(
                     report.invalid_quotes += 1
 
             if utc_ms < dev_start_ms:
-                warmup_d1_days.add(ny_trading_day_key(utc_ms))
-                warmup_m15_buckets.add(utc_ms // 900_000)
+                d1_day = ny_trading_day_key(utc_ms)
+                warmup_d1_hours[d1_day].add(utc_ms // 3_600_000)
+                m15_bucket = utc_ms // 900_000
+                warmup_d1_m15[d1_day].add(m15_bucket)
+                warmup_m15_buckets.add(m15_bucket)
             elif dev_start_ms <= utc_ms < dev_end_ms:
                 u_dt = dt.datetime.fromtimestamp(utc_ms / 1000.0, tz=UTC)
                 u_date = u_dt.date()
@@ -273,22 +301,59 @@ def validate_dataset(
                 dev_days.add(u_date)
                 dev_hours[u_dt.hour].add(u_date)
                 if 0 <= u_dt.hour < 8:
-                    h1_days.add(u_date)
+                    h1_m5_buckets[u_date].add(utc_ms // 300_000)
                 if 7 <= u_dt.hour < 17:
-                    h2_days.add(u_date)
+                    h2_m15_buckets[u_date].add(utc_ms // 900_000)
                 if u_dt.hour == 20:
                     exit_20z_days.add(u_date)
 
-    # Require >= 101 D1 days (100 completed bars + 1 prior close) and >= 201 M15 bars.
-    report.warmup_d1_count = max(0, len(warmup_d1_days) - 1) if warmup_d1_days else 0
+    # Require >= 101 complete D1 days (100 completed bars + 1 prior close) and >= 201 M15 bars.
+    complete_d1_days = {
+        d1_day
+        for d1_day in warmup_d1_hours
+        if len(warmup_d1_hours[d1_day]) >= 12 or len(warmup_d1_m15[d1_day]) >= 48
+    }
+    report.warmup_d1_count = max(0, len(complete_d1_days) - 1) if complete_d1_days else 0
+    report.prev_close_ready = len(complete_d1_days) >= 2
+    report.atr_d1_seed_ready = report.warmup_d1_count >= 100
     report.warmup_m15_count = max(0, len(warmup_m15_buckets) - 1) if warmup_m15_buckets else 0
-    report.warmup_ok = report.warmup_d1_count >= 100 and report.warmup_m15_count >= 200
+    report.atr_m15_seed_ready = report.warmup_m15_count >= 200
+    report.warmup_ok = report.prev_close_ready and report.atr_d1_seed_ready and report.atr_m15_seed_ready
+
     report.dev_months_covered = len(dev_months)
     report.dev_trading_days = len(dev_days)
     report.dev_hours_covered = {h: len(days) for h, days in sorted(dev_hours.items())}
-    report.h1_window_days = len(h1_days)
-    report.h2_window_days = len(h2_days)
+    report.h1_window_days = len(h1_m5_buckets)
+    report.h2_window_days = len(h2_m15_buckets)
     report.exit_20z_days = len(exit_20z_days)
+
+    if report.dev_trading_days < MIN_DEV_TRADING_DAYS:
+        report.coverage_errors.append(
+            f"dev_trading_days={report.dev_trading_days} < {MIN_DEV_TRADING_DAYS}"
+        )
+    if report.h1_window_days < MIN_DEV_TRADING_DAYS:
+        report.coverage_errors.append(
+            f"h1_window_days={report.h1_window_days} < {MIN_DEV_TRADING_DAYS}"
+        )
+    if report.h2_window_days < MIN_DEV_TRADING_DAYS:
+        report.coverage_errors.append(
+            f"h2_window_days={report.h2_window_days} < {MIN_DEV_TRADING_DAYS}"
+        )
+    if report.exit_20z_days < MIN_DEV_TRADING_DAYS:
+        report.coverage_errors.append(
+            f"exit_20z_days={report.exit_20z_days} < {MIN_DEV_TRADING_DAYS}"
+        )
+
+    for u_date in sorted(dev_days):
+        if u_date.weekday() >= 5:
+            continue
+        day_iso = u_date.isoformat()
+        if len(h1_m5_buckets.get(u_date, ())) < 1:
+            report.coverage_errors.append(f"{day_iso}: missing H1 Asian (00:00-07:59Z) coverage")
+        if len(h2_m15_buckets.get(u_date, ())) < 1:
+            report.coverage_errors.append(f"{day_iso}: missing H2 (07:00-16:45Z) coverage")
+        if u_date not in exit_20z_days and day_iso not in early_close_days:
+            report.coverage_errors.append(f"{day_iso}: missing 20:00Z exit coverage")
 
     if calendar_csv and calendar_csv.exists():
         cal_days: set[dt.date] = set()
@@ -327,11 +392,16 @@ def validate_dataset(
     data_ready = (
         report.manifest_ok
         and report.unverified_empty_partitions == 0
+        and report.missing_partitions == 0
+        and len(report.coverage_errors) == 0
         and report.total_rows > 0
         and report.invalid_quotes == 0
         and report.negative_spreads == 0
         and report.non_monotonic_ts == 0
         and report.timestamp_errors == 0
+        and report.prev_close_ready
+        and report.atr_d1_seed_ready
+        and report.atr_m15_seed_ready
         and report.warmup_ok
         and report.dev_months_covered == 12
         and report.calendar_status == "VERIFIED"
