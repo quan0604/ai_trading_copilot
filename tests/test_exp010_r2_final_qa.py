@@ -88,7 +88,6 @@ def test_interrupted_download_leaves_no_output(tmp_path):
     assert list(tmp_path.glob(".histdata-*")) == []
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="Content-Length is not checked against received bytes")
 def test_advertised_http_length_mismatch_is_rejected(tmp_path):
     data = make_archive(tmp_path / "source.zip")
     # Exercise the standard library's bounded HTTPResponse.read(size) behavior.
@@ -112,7 +111,6 @@ def test_advertised_http_length_mismatch_is_rejected(tmp_path):
     assert not (tmp_path / "out.zip").exists()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Lazy iterator can reopen a different archive after metadata hashing")
 def test_archive_replacement_cannot_diverge_from_metadata(tmp_path):
     path = tmp_path / "source.zip"
     make_archive(path)
@@ -127,7 +125,6 @@ def test_archive_replacement_cannot_diverge_from_metadata(tmp_path):
     assert [row.bid for row in rows] == [Decimal("1")]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Manifest can count rows from a replaced archive")
 def test_manifest_cannot_bind_rows_from_a_temporarily_replaced_archive(tmp_path):
     original = make_archive(tmp_path / "source.zip")
     record = download(tmp_path, Response(original))
@@ -312,3 +309,76 @@ def test_allowed_redirect_chain_is_recorded_without_query_secrets():
         response.close()
     assert calls == [URL, final]
     assert chain == (URL, "https://histdata.com/next")
+
+
+@pytest.mark.parametrize("length", ["", "-1", "+1", "1.0", "1, 1", "１２", "9" * 21])
+def test_malformed_content_length_is_rejected_without_publication(tmp_path, length):
+    data = make_archive(tmp_path / "source.zip")
+    response = Response(data)
+    response.headers["Content-Length"] = length
+    with pytest.raises(hd.HistDataError, match="Content-Length"):
+        download(tmp_path, response)
+    assert response.closed
+    assert not (tmp_path / "out.zip").exists()
+    assert not list(tmp_path.glob(".histdata-*"))
+
+
+def test_duplicate_or_ambiguous_length_is_rejected(tmp_path):
+    data = make_archive(tmp_path / "source.zip")
+    headers = Message()
+    headers["Content-Type"] = "application/zip"
+    headers["Content-Length"] = str(len(data))
+    headers["Content-Length"] = str(len(data))
+    response = Response(data)
+    response.headers = headers
+    with pytest.raises(hd.HistDataError, match="Content-Length"):
+        download(tmp_path, response)
+    response = Response(data, length=len(data))
+    response.headers["Transfer-Encoding"] = "chunked"
+    with pytest.raises(hd.HistDataError, match="ambiguous"):
+        download(tmp_path, response)
+    assert not (tmp_path / "out.zip").exists()
+
+
+@pytest.mark.parametrize("advertise", [False, True])
+def test_complete_response_with_optional_length_is_published(tmp_path, advertise):
+    data = make_archive(tmp_path / "source.zip")
+    response = Response(data, length=len(data) if advertise else None)
+    record = download(tmp_path, response)
+    assert record["byte_count"] == len(data)
+    assert (tmp_path / "out.zip").read_bytes() == data
+
+
+def test_response_exceeding_advertised_length_is_rejected(tmp_path):
+    data = make_archive(tmp_path / "source.zip")
+    with pytest.raises(hd.HistDataError, match="Content-Length mismatch"):
+        download(tmp_path, Response(data, length=len(data) - 1))
+    assert not (tmp_path / "out.zip").exists()
+    assert not list(tmp_path.glob(".histdata-*"))
+
+
+def test_snapshot_hash_and_ticks_survive_in_place_rewrite(tmp_path):
+    path = tmp_path / "source.zip"
+    original = make_archive(path)
+    ticks, meta = hd.parse_archive(path, expected_source_month=MONTH)
+    make_archive(path, ROW.replace(b",1,2,", b",3,4,"))
+    assert meta["archive_sha256"] == hashlib.sha256(original).hexdigest()
+    assert meta["byte_count"] == len(original)
+    assert [tick.bid for tick in ticks] == [Decimal("1")]
+
+
+def test_changed_download_is_not_published_after_snapshot_validation(tmp_path):
+    original = make_archive(tmp_path / "source.zip")
+    replacement = make_archive(tmp_path / "replacement.zip", ROW.replace(b",1,2,", b",3,4,"))
+    parse = hd.parse_archive
+
+    def replace_after_snapshot(path, **kwargs):
+        ticks, meta = parse(path, **kwargs)
+        Path(path).write_bytes(replacement)
+        return ticks, meta
+
+    with patch.object(hd, "parse_archive", side_effect=replace_after_snapshot):
+        with pytest.raises(hd.HistDataError, match="changed before publication"):
+            download(tmp_path, Response(original))
+    assert not (tmp_path / "out.zip").exists()
+    assert not list(tmp_path.glob(".histdata-*"))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import BinaryIO, Iterator
 
-PARSER_VERSION = "1.2.0"
+PARSER_VERSION = "1.2.1"
 SCHEMA_VERSION = "histdata-generic-ascii-tick-v1"
 MAX_TICKS_PER_TIMESTAMP = 100_000
 MAX_LINE_BYTES = 64 * 1024
@@ -144,11 +145,34 @@ def _hash_stream(stream: BinaryIO) -> str:
     return digest.hexdigest()
 
 
+def _archive_snapshot(path: Path):
+    # Copy once into a private temporary file. All subsequent reads use this
+    # file object, even if the original path is replaced or modified.
+    temp_root = Path(tempfile.gettempdir())
+    _storage_target(temp_root / ".histdata-snapshot.zip", temp_root)
+    snapshot = tempfile.TemporaryFile(mode="w+b", dir=temp_root)
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with path.open("rb") as source:
+            while block := source.read(BLOCK_SIZE):
+                snapshot.write(block)
+                digest.update(block)
+                size += len(block)
+        snapshot.flush()
+        snapshot.seek(0)
+        return snapshot, digest.hexdigest(), size
+    except Exception:
+        snapshot.close()
+        raise
+
+
 def parse_archive(path: str | Path, *, expected_source_month: str) -> tuple[Iterator[Tick], dict]:
     month = _month(expected_source_month)
-    path = Path(path)
+    snapshot = None
     try:
-        with zipfile.ZipFile(path) as zf:
+        snapshot, archive_hash, archive_size = _archive_snapshot(Path(path))
+        with zipfile.ZipFile(snapshot) as zf:
             if zf.testzip():
                 raise HistDataError("ZIP CRC failure")
             infos = zf.infolist()
@@ -170,7 +194,8 @@ def parse_archive(path: str | Path, *, expected_source_month: str) -> tuple[Iter
                 csv_hash = _hash_stream(stream)
             with zf.open(status) as stream:
                 status_hash = _hash_stream(stream)
-            meta = {"csv_member": ci.filename, "csv_sha256": csv_hash,
+            meta = {"archive_sha256": archive_hash, "byte_count": archive_size,
+                    "csv_member": ci.filename, "csv_sha256": csv_hash,
                     "csv_uncompressed_bytes": ci.file_size, "status_member": status.filename,
                     "status_sha256": status_hash, "status_uncompressed_bytes": status.file_size,
                     "source_month": month,
@@ -178,14 +203,22 @@ def parse_archive(path: str | Path, *, expected_source_month: str) -> tuple[Iter
 
         def iterator():
             try:
-                with zipfile.ZipFile(path) as archive, archive.open(ci.filename) as stream:
+                with zipfile.ZipFile(snapshot) as archive, archive.open(ci.filename) as stream:
                     yield from _iter_csv(stream, ci.filename, month)
             except (zipfile.BadZipFile, OSError) as exc:
                 raise HistDataError("invalid or inaccessible ZIP archive") from exc
+            finally:
+                snapshot.close()
 
         return iterator(), meta
     except (zipfile.BadZipFile, OSError) as exc:
+        if snapshot is not None:
+            snapshot.close()
         raise HistDataError("invalid or inaccessible ZIP archive") from exc
+    except Exception:
+        if snapshot is not None:
+            snapshot.close()
+        raise
 
 
 def _histdata_url(url: str) -> str:
@@ -325,6 +358,24 @@ def _provenance(record: dict) -> tuple[str, str, tuple[str, ...]]:
         raise HistDataError("missing URL provenance") from exc
 
 
+def _content_length(headers) -> int | None:
+    if hasattr(headers, "get_all"):
+        values = headers.get_all("Content-Length", [])
+    else:
+        value = headers.get("Content-Length")
+        values = [] if value is None else [value]
+    if not values:
+        return None
+    if headers.get("Transfer-Encoding") is not None:
+        raise HistDataError("ambiguous HTTP length")
+    if len(values) != 1 or not isinstance(values[0], str):
+        raise HistDataError("invalid HTTP Content-Length")
+    value = values[0].strip(" \t")
+    if not re.fullmatch(r"[0-9]{1,20}", value):
+        raise HistDataError("invalid HTTP Content-Length")
+    return int(value)
+
+
 def download_archive(url: str, destination: str | Path, *, external_storage_root: str | Path,
                      expected_source_month: str, authority_refs, timeout: float = 60,
                      form_data: dict | None = None) -> dict:
@@ -343,6 +394,7 @@ def download_archive(url: str, destination: str | Path, *, external_storage_root
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     req = urllib.request.Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
     tmp = None
+    publish_tmp = None
     try:
         response, chain = _open_histdata(req, timeout)
         with response as resp:
@@ -354,15 +406,23 @@ def download_archive(url: str, destination: str | Path, *, external_storage_root
             content_type = resp.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type not in {"application/zip", "application/x-zip-compressed", "application/octet-stream"}:
                 raise HistDataError("unexpected HTTP content type")
+            expected_length = _content_length(resp.headers)
             _storage_target(target, root)
             fd, tmp = tempfile.mkstemp(prefix=".histdata-", suffix=".part", dir=target.parent)
             digest = hashlib.sha256()
             count = 0
             with os.fdopen(fd, "wb") as out:
-                while block := resp.read(BLOCK_SIZE):
-                    out.write(block)
-                    digest.update(block)
-                    count += len(block)
+                try:
+                    while block := resp.read(BLOCK_SIZE):
+                        count += len(block)
+                        if expected_length is not None and count > expected_length:
+                            raise HistDataError("HTTP Content-Length mismatch")
+                        out.write(block)
+                        digest.update(block)
+                except http.client.IncompleteRead as exc:
+                    raise HistDataError("truncated HTTP response") from exc
+                if expected_length is not None and count != expected_length:
+                    raise HistDataError("HTTP Content-Length mismatch")
                 out.flush()
                 os.fsync(out.fileno())
         with open(tmp, "rb") as stream:
@@ -371,16 +431,34 @@ def download_archive(url: str, destination: str | Path, *, external_storage_root
         ticks, meta = parse_archive(tmp, expected_source_month=month)
         for _ in ticks:
             pass
+        if meta["archive_sha256"] != digest.hexdigest() or meta["byte_count"] != count:
+            raise HistDataError("download/archive snapshot mismatch")
+        # Stage a fresh copy and verify it against the validated snapshot.
+        # A replacement of the download path during validation must not be published.
+        _storage_target(target, root)
+        fd, publish_tmp = tempfile.mkstemp(prefix=".histdata-", suffix=".part", dir=target.parent)
+        published_hash = hashlib.sha256()
+        published_size = 0
+        with os.fdopen(fd, "wb") as out, open(tmp, "rb") as source_file:
+            while block := source_file.read(BLOCK_SIZE):
+                out.write(block)
+                published_hash.update(block)
+                published_size += len(block)
+            out.flush()
+            os.fsync(out.fileno())
+        if published_hash.hexdigest() != meta["archive_sha256"] or published_size != meta["byte_count"]:
+            raise HistDataError("download changed before publication")
         _storage_target(target, root)
         try:
-            os.link(tmp, target)
+            os.link(publish_tmp, target)
         except FileExistsError as exc:
             raise HistDataError("destination appeared during download") from exc
         return {**provenance, "authority_refs": refs, "http_status": 200, "content_type": content_type,
                 "byte_count": count, "archive_sha256": digest.hexdigest(), **meta}
     finally:
-        if tmp and os.path.exists(tmp):
-            os.unlink(tmp)
+        for temporary in (publish_tmp, tmp):
+            if temporary and os.path.exists(temporary):
+                os.unlink(temporary)
 
 
 def _retrieval_utc(value: str) -> str:
@@ -466,9 +544,8 @@ def build_manifest(path: str | Path, download: dict, retrieved_utc: str, *,
         if first is None:
             first = tick.source_timestamp_text
         last = tick.source_timestamp_text
-    with path.open("rb") as stream:
-        digest = _hash_stream(stream)
-    if digest != download.get("archive_sha256") or path.stat().st_size != download.get("byte_count"):
+    digest = meta["archive_sha256"]
+    if digest != download.get("archive_sha256") or meta["byte_count"] != download.get("byte_count"):
         raise HistDataError("download/archive hash or byte-count mismatch")
     for key in ("csv_member", "csv_sha256", "csv_uncompressed_bytes", "status_member",
                 "status_uncompressed_bytes", "status_sha256"):
@@ -480,7 +557,7 @@ def build_manifest(path: str | Path, download: dict, retrieved_utc: str, *,
             }):
         raise HistDataError("invalid HTTP provenance")
     return ArchiveManifest(source, final, chain, refs, retrieved_utc, 200, download["content_type"],
-                           path.stat().st_size, digest, meta["csv_member"], meta["csv_sha256"],
+                           meta["byte_count"], digest, meta["csv_member"], meta["csv_sha256"],
                            meta["csv_uncompressed_bytes"], meta["status_member"],
                            meta["status_uncompressed_bytes"], meta["status_sha256"],
                            PARSER_VERSION, SCHEMA_VERSION, month, count, first, last, 0, 0, 0)

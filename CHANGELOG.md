@@ -492,3 +492,18 @@ SHA-256 tính trên Git blob với LF.
 | `docs/reviews/EXP-010-R2_QA_TEST_EVIDENCE.md` | Lệnh, exit code và cảnh báo | Chưa có | `494da918f9e7acb537b51440269218145482e8ccc6d4e76c2be9a4416077fc57` |
 
 SHA-256 của `CHANGELOG.md` trước thay đổi là `19743528a627925597d287bafbd974c219dcab054c15d6cc1e117b3fcced90f7`. Hash sau thay đổi có thể tính từ Git blob của commit bàn giao.
+
+## [EXP-010-R3] 2026-12-15 — Archive & HTTP Integrity
+
+Theo R1-DO-041, xử lý QA-01 và QA-02. Focused 46 passed, 1 skipped. Full regression 228 passed, 1 skipped, exit 0. Pytest có lỗi cleanup khi thoát Windows.
+
+SHA-256 tính theo Git blob trước và sau thay đổi.
+
+| File | Lý do | Trước | Sau |
+|---|---|---|---|
+| src/exploratory/histdata/adapter.py | Snapshot và kiểm tra độ dài HTTP | 9292dc4d3f893507b860c8a55e95cdbf8306b3e1f2c2f999381c1bc1ac6d5a81 | 3b62c1035a2c7ba03a453f0b1c1065d98dffb274b74d30012817dd4fa8752858 |
+| tests/test_exp010_r2_final_qa.py | Chuyển xfail thành regression và thêm probe | 78eb98a0880159236d443ee209d650a4073ac88a1dab9eb161aa07cd82491b47 | cd6c8ab29d568d6f51203503447e169f305a5bffe46796e7f2abbf7553bea5c4 |
+| docs/reviews/EXP-010-R3_REMEDIATION_REPORT.md | Báo cáo khắc phục | Chưa có | 317e04cc7cbb9abae9194161bc4655094516487beb671aaf75b786c4e1ed91f9 |
+| docs/reviews/EXP-010-R3_TEST_EVIDENCE.md | Bằng chứng kiểm thử | Chưa có | 47668cef18f68c78f16bfeb2db5c98ec5d7bf2aa2d4c722db036f05451822919 |
+
+CHANGELOG.md trước thay đổi có SHA-256 da5dc45c83597196c2b35bb16d892505660bea1be67e9f3d59bc23b07fa12421. Hash sau thay đổi có thể lấy từ Git blob của commit bàn giao.
