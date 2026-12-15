@@ -2,6 +2,17 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R4] 2026-12-15 — Evidence & Readiness Gate Hardening (`R4-F01`..`R4-F05`)
+
+Base `01b2d915294ad49a091be9d095f1579e6ec87591`. Tách synthetic validation (`SYNTHETIC_VALIDATED_*`) khỏi actual Data Readiness và chặn tự khai báo `provenance_tier="BROKER_REAL"` (`R4-F01`), xác minh file/nội dung `no_event_evidence_path` (`R4-F02`), kiểm tra D1 completeness theo biên phiên `17:00 America/New_York` thay vì heuristic 12h/48 buckets (`R4-F03`), buộc `do_decision_path` M1 nằm trong `trusted_authority_root` ngoài `data_dir` (`R4-F04`), bắt buộc đủ 4 `authority_refs` và đối chiếu nội dung evidence JSON với manifest (`R4-F05`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `57 passed in 122.69s`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | `33bee20ce0d5d8d01787c8ea80667309cd6a92b5e090e9d04ba0577789584e00` | `08666cb4451076861c67f6c65bdad12ae8df4cdd057394fb9039baeaa67f293b` |
+| `tests/test_r1_data_export.py` | `94f72706db50199e23dae38cbcf5af839b2ac17e1c8a0e2c71b0e4c261accc28` | `e9414c0b6ccc4b78871a2f2c84c0a09784f96aa7d507f0d987d0dd9f81d0ff0e` |
+| `docs/reviews/R1-DATA-002-R4_REMEDIATION_REPORT.md` | Mới | Xem báo cáo |
+| `CHANGELOG.md` | `28b7370b21645f793eebf332c35dbc62094d9b40e9e554e6c9ee54539ca1c579` | Xem commit |
+
 ## [R1-DATA-002-R3] 2026-12-15 — Data Integrity Remediation (`R3-F01`..`R3-F06`)
 
 Base `8929014d54865dfa56d84dc37bd279b9c1dfe66e`. Bổ sung kiểm tra M1 completeness thực tế (`R3-F01`), kiểm tra toàn bộ D1/M15 warm-up và `prevClose` theo `session_authority` (`R3-F02`), chặn missing `known_at_utc` trên USD calendar rows / yêu cầu `no_event_evidence_sha256` / phủ đủ 365 ngày (`R3-F03`), đối chiếu `sha256_file` với `evidence_path` và kiểm tra file quyết định DO cho M1 (`R3-F04`), fail closed với `DST_FOLD_AMBIGUOUS` trong MQL5 (`R3-F05`), ràng buộc `requested_start_utc/end_utc`, `authority_refs` và `readiness_scope` phân biệt synthetic vs broker readiness (`R3-F06`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `52 passed in 90.73s`.
