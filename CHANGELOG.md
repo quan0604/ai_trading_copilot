@@ -2,6 +2,15 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R7-QA-REPORT] 2026-12-15 — Bàn giao tái kiểm toán
+
+Báo cáo `REMEDIATION_REQUIRED` tại target `faecc3a`, bằng chứng tại `e9861b3`. Không mở Data Readiness hoặc các pha sau.
+
+| File | SHA-256 trước | SHA-256 sau (LF) |
+|---|---|---|
+| `docs/reviews/R1-DATA-002-R7_QA_REPORT.md` | Mới | `c35fd5848bbe3e82913154b6053147921a88f007e4a9f1305b57cf2c2d3b2e9e` |
+| `CHANGELOG.md` | `dde18f400473484a993c59e376abb8ae9be1a1eedafeb462681add0d1c7ef100` | Xem commit |
+
 ## [R1-DATA-002-R7-QA] 2026-12-15 — Bằng chứng tái kiểm toán
 
 Thêm test đối nghịch tại target `faecc3a` và bằng chứng regression `87 passed, 9 xfailed`. Các ca xfail ghi nhận lỗi đã tái hiện. Không đổi production hoặc authority.
