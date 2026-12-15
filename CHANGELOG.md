@@ -2,6 +2,16 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R6-QA-REPORT] 2026-12-15 — Bàn giao kiểm toán
+
+Bàn giao báo cáo `REMEDIATION_REQUIRED` tại target `f3e73a4`, bằng chứng tại `dfbf3149`. SHA dưới đây dùng byte của blob Git sau chuẩn hóa LF. SHA evidence trong mục trước được tính trên file working tree CRLF, SHA blob chuẩn hóa được ghi tại đây.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/reviews/R1-DATA-002-R6_QA_REPORT.md` | Mới | `89df16f84454956f40ddd877259b609bc27a3b3938ca5de910e387c9ef45885b` |
+| `docs/reviews/R1-DATA-002-R6_QA_TEST_EVIDENCE.json` | Xem mục trước | `d8644d9009fe4b8abd97f79c16b98f2a199ce61bc75970d55938396ea78f50aa` |
+| `CHANGELOG.md` | `08ec2beac7a31c4466328c8d6a653a3431f0f41fcec835d5fb3ee9330b353489` | Xem commit |
+
 ## [R1-DATA-002-R6-QA] 2026-12-15 — Bằng chứng kiểm toán độc lập
 
 Thêm vector tổng hợp và ca kiểm thử đối nghịch cho candidate `f3e73a4`. Regression có 78 PASS và 8 XFAIL nghiêm ngặt ghi nhận lỗi cần xử lý. Không thay production.
