@@ -1,6 +1,7 @@
 # R1-DATA-002-R8 — Authority Contract & QA Closure
 
-**Status** `READY FOR REVIEW` · **Ủy quyền** R1-DO-017 · P01 / P0  
+**Status** `READY FOR REVIEW` · **Ủy quyền** R1-DO-017 · P01 / P0
+
 **Ngày** 15/12/2026, Asia/Ho_Chi_Minh
 
 ## Bàn giao
