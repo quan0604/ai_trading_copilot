@@ -1,0 +1,55 @@
+{
+  "task": "R1-DATA-002-R11-QA",
+  "target_sha": "c133ecdf0421ce716bc9f61bff4828c32cc0d65e",
+  "implementation_sha": "d5ee99e0cc67d46ff1d2e5b4981965b03e2278d0",
+  "utc": "2026-12-15T08:43:10.949433+00:00",
+  "command_template": "python -u -B -m pytest -q -r xX -p no:cacheprovider --basetemp <isolated-temp> <args>",
+  "results": {
+    "r9_source_binding": {
+      "args": [
+        "tests/test_r1_data_r9_independent_qa.py",
+        "-k",
+        "registered_spread_source_must_bind_every_claim"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 5.75,
+      "summary": [
+        "7 passed, 9 deselected in 5.24s"
+      ],
+      "stderr": ""
+    },
+    "r10_closure": {
+      "args": [
+        "tests/test_r1_data_r10_independent_qa.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 7.14,
+      "summary": [
+        "12 passed in 6.61s"
+      ],
+      "stderr": ""
+    },
+    "r11_independent": {
+      "args": [
+        "tests/test_r1_data_r11_independent_qa.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 7.08,
+      "summary": [
+        "12 passed in 6.51s"
+      ],
+      "stderr": ""
+    },
+    "full_regression": {
+      "args": [
+        "tests/"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 270.86,
+      "summary": [
+        "175 passed in 270.28s (0:04:30)"
+      ],
+      "stderr": ""
+    }
+  }
+}

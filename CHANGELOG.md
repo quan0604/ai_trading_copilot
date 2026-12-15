@@ -1,5 +1,16 @@
 # CHANGELOG — AI Trading Copilot
 
+## [R1-DATA-002-R11-QA] 2026-12-15 — Bằng chứng kiểm toán độc lập
+
+Bổ sung vector tổng hợp cho toàn tập spread, tập con, sequence và thứ tự. Ghi kết quả regression, baseline và registry. QA xác minh R10-QA-F01 trong phạm vi công cụ offline.
+
+| File | SHA-256 trước | SHA-256 sau (blob LF) |
+|---|---|---|
+| `tests/test_r1_data_r11_independent_qa.py` | Mới | 1fa57cb0898f27300fa4c2f904901490d2a21c7a2f11c04b05114225992ef18b |
+| `docs/reviews/R1-DATA-002-R11_QA_TEST_EVIDENCE.json` | Mới | 562516b7303c572c2318cba790fe36e1d2311d5bfaa3d14e8a933543f9e54df8 |
+| `docs/reviews/R1-DATA-002-R11_QA_INTEGRITY.json` | Mới | b1ba35dcab3b6e498ff4217baaf2fddf8332941ddf038a72f7c2a92bbfdd2add |
+| `CHANGELOG.md` | c98a4390eafbff7bcc1bcc9d6406747e510bebd97e4a62791b9ede8c61d9dfb8 | Xem commit |
+
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
 ## [R1-DATA-002-R11] 2026-12-15 — Approved Spread Sample Completeness

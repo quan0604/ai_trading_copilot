@@ -1,0 +1,42 @@
+{
+  "task": "R1-DATA-002-R11-QA",
+  "target_sha": "c133ecdf0421ce716bc9f61bff4828c32cc0d65e",
+  "original_base_sha": "3b6e962f809cf2669a9d137dea5d9bfcd8ec6a26",
+  "implementation_sha": "d5ee99e0cc67d46ff1d2e5b4981965b03e2278d0",
+  "implementation_is_ancestor": true,
+  "remote_branch_sha_before_qa": "c133ecdf0421ce716bc9f61bff4828c32cc0d65e",
+  "frozen_files": [
+    {
+      "path": "baseline/pine/03_EMA_9_20_Cross_Pro_v3.1.pine",
+      "sha256_git_blob": "c8401236b913d483e2679917b2c3154f10a85f600cc77deed1d4dce11922f6f4",
+      "same_as_original_base": true,
+      "working_git_blob_matches_target": true
+    },
+    {
+      "path": "baseline/mql5/04_EMA920_Pro_v31_Bot_v1.0.mq5",
+      "sha256_git_blob": "55612334122e982e21f741cd071c7ccbbb5f9994b79ff90eb064031bd43bba07",
+      "same_as_original_base": true,
+      "working_git_blob_matches_target": true
+    },
+    {
+      "path": "configs/02_CONFIG_PRESETS.json",
+      "sha256_git_blob": "146face21a1d5c827f07035846c5e2a7ff1fe9cbae7c838fd7a76c73cd640f5e",
+      "same_as_original_base": true,
+      "working_git_blob_matches_target": true
+    },
+    {
+      "path": "docs/research/R1_PREREGISTRATION.md",
+      "sha256_git_blob": "45f1b637866fd88531ba9ec6fdbbb14fff6b19c407a8cd451c82898ee6634687",
+      "same_as_original_base": true,
+      "working_git_blob_matches_target": true
+    }
+  ],
+  "trust_registry_definitions": {
+    "REPO_APPROVED_BROKER_PROBE_SHA256S": "frozenset()",
+    "REPO_APPROVED_M1_DECISION_SHA256S": "frozenset()",
+    "REPO_APPROVED_SESSION_SHA256S": "frozenset()",
+    "REPO_APPROVED_SPREAD_SOURCE_SHA256S": "frozenset()"
+  },
+  "git_fsck_exit_code": 0,
+  "git_fsck_output": ""
+}
