@@ -442,3 +442,13 @@ Kiểm tra tài liệu bằng Python trên nội dung UTF-8 gồm liên kết lo
 
 - Theo R1-DO-037: chuyển parser sang định dạng timestamp nguồn `YYYYMMDD HHMMSSNNN`, bounded-memory validation, tải atomic/no-overwrite, manifest provenance/hash/schema/month/counters và resume fail-closed.
 - Thêm mocked GET/POST/HTTP, ZIP, status, month-boundary, empty archive và manifest tests. Không có raw pilot ZIP để smoke test; không tải archive mới. Protocol/P01/R1 tooling không đổi.
+
+# [EXP-010-R1-QA] 2026-12-15 — Independent HistData adapter QA
+
+Theo R1-DO-038, bổ sung adversarial QA tổng hợp và báo cáo độc lập. Ghi nhận blank-only CSV, resume không khóa phiên bản parser/schema, redirect chưa kiểm soát đích cuối và giới hạn duplicate chỉ liền kề. Focused unittest pass; full regression bị chặn do thiếu pytest. Không sửa implementation/protocol/P01, không tải raw hay backtest.
+
+| File | Thay đổi |
+|---|---|
+| `tests/test_exp010_r1_independent_qa.py` | Thêm 6 probe QA độc lập |
+| `docs/reviews/EXP-010-R1_QA_REPORT.md` | Findings, scope, verdict và evidence |
+| `CHANGELOG.md` | Ghi nhận bàn giao QA |
