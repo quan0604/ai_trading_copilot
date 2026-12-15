@@ -2,6 +2,17 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R5] 2026-12-15 — Data Readiness Contract (`R5-F01`..`R5-F05`)
+
+Base `c4441ae0699adbda90376d75b6c9459a88567774`. Hoàn thiện Data Readiness Contract: ràng buộc `broker_probe_evidence` với `dataset_id`, `mode`, `acquisition_start/end`, `manifest_sha256` và `partition_hashes` (`R5-F01`), bổ sung `--trusted-authority-root`/`--broker-probe-json`/`--validation-mode` vào CLI (`R5-F02`), kiểm tra Calendar PIT tại decision windows H1/H2 (`R5-F03`), xác minh đủ 100% M15 buckets theo biên phiên `17:00 NY` thay cho heuristic đếm giờ (`R5-F04`), và ràng buộc M1 DO decision với `DECISION_OWNER` + `APPROVED` (`R5-F05`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `63 passed in 111.76s`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | `08666cb4451076861c67f6c65bdad12ae8df4cdd057394fb9039baeaa67f293b` | `8cf484315c0b03f46841fb65a5d06913b41e98e00283b15183ff5af2de29d86e` |
+| `tests/test_r1_data_export.py` | `e9414c0b6ccc4b78871a2f2c84c0a09784f96aa7d507f0d987d0dd9f81d0ff0e` | `7a704ff6f36f66448d05c577b4b9efb827c1ff1061d9a698d6fed45227a8b7a6` |
+| `docs/reviews/R1-DATA-002-R5_REMEDIATION_REPORT.md` | Mới | Xem báo cáo |
+| `CHANGELOG.md` | `f254d6655ab0747df28df0d5682f68ce10f72b3a4ceef48e6223ac238fd598ff` | Xem commit |
+
 ## [R1-DATA-002-R4] 2026-12-15 — Evidence & Readiness Gate Hardening (`R4-F01`..`R4-F05`)
 
 Base `01b2d915294ad49a091be9d095f1579e6ec87591`. Tách synthetic validation (`SYNTHETIC_VALIDATED_*`) khỏi actual Data Readiness và chặn tự khai báo `provenance_tier="BROKER_REAL"` (`R4-F01`), xác minh file/nội dung `no_event_evidence_path` (`R4-F02`), kiểm tra D1 completeness theo biên phiên `17:00 America/New_York` thay vì heuristic 12h/48 buckets (`R4-F03`), buộc `do_decision_path` M1 nằm trong `trusted_authority_root` ngoài `data_dir` (`R4-F04`), bắt buộc đủ 4 `authority_refs` và đối chiếu nội dung evidence JSON với manifest (`R4-F05`). Kết quả `python -B -m pytest -q -p no:cacheprovider tests/`: `57 passed in 122.69s`.
