@@ -2,6 +2,19 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R7] 2026-12-15 — Independent QA Findings Remediation (`QA-F01`..`QA-F07`)
+
+Base `10b3fecf58e77ed6c0fcfbfc442d5747f737d2b2`. Khắc phục toàn bộ 7 finding từ QA độc lập (`QA-F01`..`QA-F07`): ràng buộc schedule & early-close với session evidence (`QA-F01`), cô lập & chặn tick ngoài phiên làm nhiễm D1/M15 ATR (`QA-F02`), kiểm tra kỳ hiệu lực & identity trong evidence phí/spec (`QA-F03`), đối chiếu fetch/filter/written/readback trong validator (`QA-F04`), khóa trust boundary `REPO_TRUSTED_AUTHORITY_ROOT` (`docs/decisions`) & `REPO_APPROVED_BROKER_PROBE_SHA256S` (`QA-F05`), kiểm tra nguồn `spread_table_path` cho M1 (`QA-F06`), và bổ sung authority/session flags vào CLI exporter (`QA-F07`). Cả 8 ca `xfail(strict=True)` chuyển sang PASS; toàn bộ suite đạt `87 passed in 210.54s`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | `373a6c6fc5c945718255b350a655c5533a49b9a31e8d74e9bd9b4b9737067500` | `02193443b7b32a46d545b3e8ec1734d3db4dbda53fefc16deb8984217e274b21` |
+| `tools/r1_mt5_data_export.py` | `aecb66dbb8a445e63bf0fca1f7b2fe908b7ac47ad4ba2080bcc7bb871484c6f7` | `8cc32a8e199d2255adba40faf8160978a0b7dc45af19284401d5a9b78823ceb2` |
+| `tests/test_r1_data_r6_independent_qa.py` | `4126e56b1f8e250cd0bca1f4ec543158bfb43f9af75a849b0a38025fb3e40f02` | `4220b1749398d34de1219de1d9dfc8ac0fff95b51cdda010dcbce0d86ee61b1d` |
+| `tests/test_r1_data_export.py` | `e657177e0b219c630f2e2131f9f0bfb8e875b286881741a14c8fdc0d26b5f16a` | `0b77289521f88f76e7fc2dc1cb28fe7acee61c87e8f4d2610d7b94eba7b17da9` |
+| `docs/reviews/R1-DATA-002-R7_REMEDIATION_REPORT.md` | Mới | Xem báo cáo |
+| `CHANGELOG.md` | `b7b892ce62ebb36e14cba45b70a6ead63e9218fbebec433d258c31476b3debfb` | Xem commit |
+
 ## [R1-DATA-002-R6-QA-REPORT] 2026-12-15 — Bàn giao kiểm toán
 
 Bàn giao báo cáo `REMEDIATION_REQUIRED` tại target `f3e73a4`, bằng chứng tại `dfbf3149`. SHA dưới đây dùng byte của blob Git sau chuẩn hóa LF. SHA evidence trong mục trước được tính trên file working tree CRLF, SHA blob chuẩn hóa được ghi tại đây.
