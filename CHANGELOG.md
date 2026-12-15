@@ -2,6 +2,24 @@
 
 Định dạng: mỗi mục ghi ngày, task ID, file đổi, lý do và hash trước/sau (nếu là file đóng băng hoặc baseline).
 
+## [R1-DATA-002-R8] 2026-12-15 — Authority Contract & QA Closure
+
+Theo R1-DO-017, kiểm coverage theo giờ đóng, khóa evidence lịch sử và accounting, tách registry M1, tái tính spread từ quote và xác minh authority trước export/resume. Bỏ đánh dấu xfail khi các ca R7 trở thành hồi quy bắt buộc. Regression toàn bộ: `100 passed`. Báo cáo tại `docs/reviews/R1-DATA-002-R8_REMEDIATION_REPORT.md`. Chưa nghiệm thu P01.
+
+SHA-256 dưới đây tính trên blob Git chuẩn hóa LF.
+
+| File | Trước | Sau |
+|---|---|---|
+| `tools/r1_data_validator.py` | `02193443b7b32a46d545b3e8ec1734d3db4dbda53fefc16deb8984217e274b21` | `7b75639197f1a3f9ece5ba425ef50a0bb06c83cbfa94d39d04a771d351345b70` |
+| `tools/r1_mt5_data_export.py` | `8cc32a8e199d2255adba40faf8160978a0b7dc45af19284401d5a9b78823ceb2` | `4fb534f62cdeee54171660b23f98da6765f06a6f5aaec4377e6add8a6f19e9b1` |
+| `tests/test_r1_data_export.py` | `0b77289521f88f76e7fc2dc1cb28fe7acee61c87e8f4d2610d7b94eba7b17da9` | `f8c967ff399b6d0fc64b7cbfa4ba135a1b7595eccd3bc101daa697ae185f20fe` |
+| `tests/test_r1_data_r6_independent_qa.py` | `4220b1749398d34de1219de1d9dfc8ac0fff95b51cdda010dcbce0d86ee61b1d` | `7acca99d0c8c80d10a4437e89504a3e4197423b10b9f298fa129516465c54777` |
+| `tests/test_r1_data_r7_independent_qa.py` | `68798146288b64f6890fa5cdeee41bd6d36a0db637a537146e37b12476c8d59e` | `157d596f1930c3e17862ee4979d2328c8b2f9bfcfe239b8572130062ed0a264b` |
+| `docs/superpowers/plans/2026-12-15-r1-data-002-r8.md` | `Mới` | `00a917463fbf1c3350ef71d89437d335cd8cf6bdf0f2ed6c324a243d90936926` |
+| `CHANGELOG.md` | `088cdc0c6832e30451f6ce02ce9b1ee93fa94e53d4886c8a836ebaa025ac790f` | Xem commit |
+| `docs/reviews/R1-DATA-002-R8_REMEDIATION_REPORT.md` | Mới | Xem commit |
+
+
 ## [R1-DATA-002-R7-QA-REPORT] 2026-12-15 — Bàn giao tái kiểm toán
 
 Báo cáo `REMEDIATION_REQUIRED` tại target `faecc3a`, bằng chứng tại `e9861b3`. Không mở Data Readiness hoặc các pha sau.
