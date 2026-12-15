@@ -1,3 +1,12 @@
+# [R1-FREE-DATA-002] 2026-12-15 — Pilot tải dữ liệu miễn phí
+
+Kiểm tra Cloud egress sau cập nhật: Dukascopy direct feed trả HTTP 503 từ proxy; HistData Generic ASCII Tick tải được miễn phí cho 2024-08 và 2025-09. Ghi nhận raw ZIP SHA-256, chất lượng mẫu, giới hạn UTC/price scale, GO/NO-GO và đề xuất adapter/contract riêng. Raw ZIP ở ngoài repository; không dùng S3 Requester Pays, không sửa preregistration, không chạy backtest/DEV/HOLDOUT.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/reviews/R1-FREE-DATA-002_PILOT_REPORT.md` | Mới | `af05754b797fdbba89eab9d077e47192dbb9f8e2be1326fe8bd113b536982d08` |
+| `CHANGELOG.md` | `8d6e2c6c3be3570dda2ae5948e78bcc95f02da58ca5ce4d4df4fce0db725c5a4` | Xem commit |
+
 # [R1-DATA-RECOVERY-001] 2026-12-15 — P02 data recovery decision package
 
 Tổng hợp blocker P02 và dependency; so sánh khôi phục qua OANDA, nguồn miễn phí thay thế, exploratory riêng và chương trình prospective; soạn yêu cầu broker tiếng Anh và checklist PO_ACTION_REQUIRED cho MT5 Windows. Đề xuất GO/NO-GO, giữ trạng thái `DECISION_REQUIRED`. Chỉ lập hồ sơ quyết định; không gửi yêu cầu, lấy/mua dữ liệu, đổi preregistration, cấp M1 hoặc mở DEV/HOLDOUT.
