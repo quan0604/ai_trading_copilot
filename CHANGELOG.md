@@ -7,6 +7,15 @@ Tổng hợp blocker P02 và dependency; so sánh khôi phục qua OANDA, nguồ
 | `docs/reviews/R1-DATA-RECOVERY-001_DECISION_PACKAGE.md` | Mới | `38e35b69149e3d39677bac89432953c77d640923332c79c291287ce301c38dd0` |
 | `CHANGELOG.md` | `aeab5d187b67e04b394c6644d1214ab4fd48dd289267985438c1a7b6c6018608` | Xem commit |
 
+# [R1-FREE-DATA-001] 2026-12-15 — Đánh giá khả thi nguồn dữ liệu miễn phí thay thế
+
+Đối chiếu Dukascopy, HistData và lịch kinh tế tự do; ghi nhận bốn lượt tải mẫu 2024/2025 bị Cloud egress proxy chặn trước khi nhận phản hồi từ nhà cung cấp (0 byte), nên không khẳng định chất lượng dữ liệu thực nghiệm. Đánh giá PIT, chi phí, khả năng tái sử dụng exporter/validator P01 và protocol riêng. Dừng `DECISION_REQUIRED`; không tải raw, mua dữ liệu, đổi preregistration hay chạy chiến lược.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/reviews/R1-FREE-DATA-001_FEASIBILITY_REPORT.md` | Mới | `c280e2b7ed37438fb958a96899e2e9a75e523175374a388b73c522d7e5b5b244` |
+| `CHANGELOG.md` | `dbd9d2a656e514d028ef099a89ec28d0450af5c27a7575ddf8cf9a91931d0ab1` | Xem commit |
+
 # CHANGELOG — AI Trading Copilot
 
 ## [R1-COST-001] 2026-12-15 — Historical Cost & Contract Authority
