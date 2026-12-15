@@ -710,24 +710,13 @@ def _verify_export_authorities(
         )
         errors.extend(errs)
         csv_path = Path(paths["calendar_csv"])
-        days = set()
-        with csv_path.open(encoding="utf-8-sig", newline="") as f:
-            reader = csv.DictReader(f)
-            if not {"utc_iso", "known_at_utc", "currency", "importance"} <= set(reader.fieldnames or []):
-                raise ValueError("calendar CSV missing required columns")
-            for row in reader:
-                instant = parse_utc_iso(row["utc_iso"])
-                known = parse_utc_iso(row["known_at_utc"])
-                if known > instant:
-                    errors.append("calendar CSV contains retrospective event")
-                if row["currency"] == "USD" and row["importance"] == "HIGH":
-                    if val.DEV_START <= instant < val.DEV_END:
-                        days.add(instant.date())
+        days, high_usd, pit_errors = val._read_calendar_pit(csv_path)
+        errors.extend(pit_errors)
         ok, no_event, errs = val._verify_calendar_authority(
             calendar, csv_path, days, base_dir=Path(paths["calendar"]).parent
         )
         errors.extend(errs)
-        if not ok or not days or len(days) + no_event != 365:
+        if not ok or not high_usd or len(days) + no_event != 365:
             errors.append("calendar authority does not cover DEV 2025")
         if errors:
             raise ValueError("; ".join(errors))

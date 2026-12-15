@@ -48,6 +48,9 @@ REPO_TRUSTED_AUTHORITY_ROOT = Path(__file__).resolve().parents[1] / "docs" / "de
 REPO_APPROVED_BROKER_PROBE_SHA256S: frozenset[str] = frozenset()
 # Only a separately approved DO decision may populate this registry.
 REPO_APPROVED_M1_DECISION_SHA256S: frozenset[str] = frozenset()
+# Independently approved artifact hashes. Empty until the Decision Owner approves evidence.
+REPO_APPROVED_SESSION_SHA256S: frozenset[str] = frozenset()
+REPO_APPROVED_SPREAD_SOURCE_SHA256S: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -318,6 +321,55 @@ def ny_trading_day_key(utc_ms: int) -> dt.date:
     return ny_dt.date()
 
 
+def _read_calendar_pit(calendar_csv: Path) -> tuple[set[dt.date], int, list[str]]:
+    """Shared DEV calendar row and decision-cutoff contract for export and validation."""
+    days: set[dt.date] = set()
+    high = 0
+    errors: list[str] = []
+    for encoding in ("utf-8-sig", "utf-16", "cp1252"):
+        try:
+            content = calendar_csv.read_text(encoding=encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        return days, high, ["Unable to decode calendar CSV"]
+    reader = csv.DictReader(content.splitlines())
+    fields = set(reader.fieldnames or [])
+    if not ({"utc_iso", "scheduled_utc"} & fields) or not {"currency", "importance"} <= fields:
+        return days, high, ["Calendar CSV missing required PIT columns"]
+    if "known_at_utc" not in fields:
+        errors.append("Calendar CSV missing known_at_utc column")
+    for row in reader:
+        stamp = row.get("utc_iso") or row.get("scheduled_utc")
+        try:
+            event = parse_utc_iso(stamp or "")
+        except (ValueError, AttributeError):
+            errors.append("Invalid calendar event timestamp")
+            continue
+        if not DEV_START <= event < DEV_END or (row.get("currency") or "").upper() != "USD":
+            continue
+        days.add(event.date())
+        if (row.get("importance") or "").upper() in ("HIGH", "CALENDAR_IMPORTANCE_HIGH", "3"):
+            high += 1
+        known = row.get("known_at_utc")
+        try:
+            known_dt = parse_utc_iso(known or "")
+            lo = dt.datetime.combine(event.date(), dt.time(london_open_utc_hour(event.date())), tzinfo=UTC)
+            cutoff = event
+            if lo <= event <= lo + dt.timedelta(hours=4):
+                cutoff = min(cutoff, lo)
+            h2_start = dt.datetime.combine(event.date(), dt.time(6, 30), tzinfo=UTC)
+            h2_end = dt.datetime.combine(event.date(), dt.time(17, 30), tzinfo=UTC)
+            if h2_start <= event <= h2_end:
+                cutoff = min(cutoff, event - dt.timedelta(minutes=30))
+            if known_dt > cutoff:
+                errors.append(f"Decision window PIT violation: known_at_utc={known} > cutoff={cutoff.isoformat()} for {stamp}")
+        except (ValueError, AttributeError):
+            errors.append(f"Missing or invalid calendar row known_at_utc={known!r} for {stamp}")
+    return days, high, errors
+
+
 def _verify_calendar_authority(
     calendar_authority: Any,
     calendar_csv: Path,
@@ -527,6 +579,27 @@ def _verify_spread_measurements(table: dict[str, Any], authority: dict[str, Any]
     by_hour: dict[str, list[float]] = defaultdict(list)
     months: set[int] = set()
     seen: set[str] = set()
+    seen_measurements: dict[tuple[dt.datetime, float, float], dict[str, Any]] = {}
+    source_records: dict[str, dict[str, Any]] = {}
+    used_sequences: set[str] = set()
+    # Only a separately approved source artifact can establish distinct source sequences.
+    source_sha = table.get("source_evidence_sha256")
+    if isinstance(source_sha, str) and source_sha.lower() in REPO_APPROVED_SPREAD_SOURCE_SHA256S:
+        hash_errors = _verify_evidence_file_hash(
+            table, sha_keys=("source_evidence_sha256",), path_key="source_evidence_path",
+            name="spread_source", base_dir=REPO_TRUSTED_AUTHORITY_ROOT)
+        if not hash_errors:
+            source, load_errors = _load_json_evidence(
+                table["source_evidence_path"], REPO_TRUSTED_AUTHORITY_ROOT, "spread_source")
+            if (not load_errors and source and source.get("symbol") == EXPECTED_SYMBOL
+                    and source.get("server") == EXPECTED_SERVER and source.get("source") == table.get("source")
+                    and isinstance(source.get("measurements"), list)):
+                for item in source["measurements"]:
+                    if isinstance(item, dict) and isinstance(item.get("source_sequence"), str):
+                        seq = item["source_sequence"]
+                        if seq in source_records:
+                            return errors + ["cost_authority_spread_table duplicate source sequence"]
+                        source_records[seq] = item
     for q in quotes:
         try:
             if not isinstance(q, dict):
@@ -541,6 +614,19 @@ def _verify_spread_measurements(table: dict[str, Any], authority: dict[str, Any]
             ask = _parse_finite_float(q["ask"]) if not isinstance(q["ask"], bool) else None
             if bid is None or ask is None or bid <= 0 or ask < bid:
                 raise ValueError
+            key = (stamp, bid, ask)
+            seq = q.get("source_sequence")
+            source_row = source_records.get(seq) if isinstance(seq, str) else None
+            independently_identified = (source_row is not None and seq not in used_sequences
+                and source_row.get("utc") == q["utc"] and source_row.get("bid") == q["bid"]
+                and source_row.get("ask") == q["ask"])
+            if key in seen_measurements:
+                previous = seen_measurements[key]
+                if not independently_identified or not previous.get("_independently_identified"):
+                    return errors + ["cost_authority_spread_table duplicate timestamp/bid/ask without independent source identity"]
+            if independently_identified:
+                used_sequences.add(seq)
+            seen_measurements[key] = {"_independently_identified": independently_identified}
             seen.add(quote_id)
             months.add(stamp.month)
             spread = (ask - bid) / float(EXPECTED_SYMBOL_SPEC["point"]) if table.get("unit") == "points" else ask - bid
@@ -795,6 +881,17 @@ def _verify_session_authority(
             ev_data, c_errs = _load_json_evidence(session_authority["evidence_path"], base_dir, "session_authority")
             errs.extend(c_errs)
             if ev_data is not None:
+                overrides = (bool(holidays) or bool(session_authority.get("early_close_days"))
+                             or bool(session_authority.get("early_close_times"))
+                             or session_authority.get("sunday_open_ny_hour", 18) != 18
+                             or session_authority.get("rollover_ny_hour", 17) != 17)
+                if overrides:
+                    sha = str(session_authority.get("sha256") or session_authority.get("evidence_sha256") or "").lower()
+                    if sha not in REPO_APPROVED_SESSION_SHA256S:
+                        errs.append("session_authority evidence is not registered in DO-approved session registry")
+                    for key, expected in (("symbol", EXPECTED_SYMBOL), ("server", EXPECTED_SERVER), ("source", source)):
+                        if ev_data.get(key) != expected:
+                            errs.append(f"session_authority evidence missing or mismatched {key}")
                 ev_holidays = ev_data.get("verified_holidays", ev_data.get("holidays"))
                 if not isinstance(ev_holidays, list) or set(map(str, ev_holidays)) != set(map(str, holidays)):
                     errs.append("session_authority evidence content mismatch for verified_holidays")
@@ -1169,7 +1266,7 @@ def validate_dataset(
                 if 0 <= u_dt.hour < lo_h:
                     h1_asian_m5_buckets[u_date].add(utc_ms // 300_000)
                     h1_asian_m1_buckets[u_date].add(utc_ms // 60_000)
-                if lo_h <= u_dt.hour < lo_h + 3:
+                if lo_h <= u_dt.hour < lo_h + 4:
                     h1_exec_m5_buckets[u_date].add(utc_ms // 300_000)
                     h1_exec_m1_buckets[u_date].add(utc_ms // 60_000)
                 if 7 <= u_dt.hour < 17:
@@ -1299,7 +1396,7 @@ def validate_dataset(
                     close_h, close_m = map(int, close_hhmm.split(":"))
                     close_minutes = close_h * 60 + close_m
                     asian_minutes = min(lo_h * 60, close_minutes)
-                    exec_minutes = max(0, min((lo_h + 3) * 60, close_minutes) - lo_h * 60)
+                    exec_minutes = max(0, min((lo_h + 4) * 60, close_minutes) - lo_h * 60)
                     h2_minutes = max(0, min(17 * 60, close_minutes) - 7 * 60)
                     exp_h1_asian = (asian_minutes + 4) // 5  # 84 (07Z) or 96 (08Z) closed M5 bars
                     got_h1_asian = len(h1_asian_m5_buckets.get(d_cur, ()))
@@ -1310,7 +1407,7 @@ def validate_dataset(
                     got_h1_exec = len(h1_exec_m5_buckets.get(d_cur, ()))
                     if got_h1_exec < (exec_minutes + 4) // 5:
                         report.coverage_errors.append(
-                            f"{day_iso}: incomplete H1 execution M5 bars ({got_h1_exec} < 36)"
+                            f"{day_iso}: incomplete H1 execution M5 bars ({got_h1_exec} < {(exec_minutes + 4) // 5})"
                         )
                     got_h2 = len(h2_m15_buckets.get(d_cur, ()))
                     if got_h2 < (h2_minutes + 14) // 15:
@@ -1333,7 +1430,7 @@ def validate_dataset(
                         got_h1_exec_m1 = len(h1_exec_m1_buckets.get(d_cur, ()))
                         if got_h1_exec_m1 < exec_minutes:
                             report.coverage_errors.append(
-                                f"{day_iso}: incomplete H1 execution M1 bars ({got_h1_exec_m1} < 180)"
+                                f"{day_iso}: incomplete H1 execution M1 bars ({got_h1_exec_m1} < {exec_minutes})"
                             )
                         got_h2_m1 = len(h2_m1_buckets.get(d_cur, ()))
                         if got_h2_m1 < h2_minutes:
@@ -1347,68 +1444,21 @@ def validate_dataset(
     if calendar_csv and calendar_csv.exists():
         usd_cal_days: set[dt.date] = set()
         high_usd = 0
-        cal_text = None
-        for enc in ("utf-8-sig", "utf-16", "cp1252"):
-            try:
-                cal_text = calendar_csv.read_text(encoding=enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        if cal_text is None:
-            report.manifest_ok = False
-            report.manifest_errors.append(f"Unable to decode calendar CSV: {calendar_csv}")
-            report.calendar_status = "BLOCKED_DATA_AUTHORITY"
+        usd_cal_days, high_usd, row_pit_errors = _read_calendar_pit(calendar_csv)
+        auth_ok, verified_no_event_days, auth_errors = _verify_calendar_authority(
+            calendar_authority, calendar_csv, usd_cal_days, base_dir=data_dir
+        )
+        if row_pit_errors:
+            auth_ok = False
+            auth_errors.extend(row_pit_errors)
+        if auth_errors:
+            report.manifest_errors.extend(auth_errors)
+        report.calendar_days_covered = len(usd_cal_days) + (verified_no_event_days if auth_ok else 0)
+        report.calendar_high_impact_usd = high_usd
+        if auth_ok and report.calendar_days_covered == 365 and high_usd > 0:
+            report.calendar_status = "VERIFIED"
         else:
-            reader = csv.DictReader(cal_text.splitlines())
-            row_pit_errors: list[str] = []
-            for row in reader:
-                utc_iso = row.get("utc_iso") or row.get("scheduled_utc")
-                if not utc_iso:
-                    continue
-                c_dt = parse_utc_iso(utc_iso)
-                if DEV_START <= c_dt < DEV_END:
-                    if row.get("currency", "").upper() == "USD":
-                        row_known_at = row.get("known_at_utc")
-                        if not row_known_at or not row_known_at.strip():
-                            row_pit_errors.append(
-                                f"Missing known_at_utc on USD calendar row {utc_iso}"
-                            )
-                        else:
-                            try:
-                                known_dt = parse_utc_iso(row_known_at)
-                                lo_h = london_open_utc_hour(c_dt.date())
-                                lo_dt = dt.datetime.combine(c_dt.date(), dt.time(lo_h, 0), tzinfo=UTC)
-                                h1_end_dt = lo_dt + dt.timedelta(hours=4)
-                                h2_win_start = dt.datetime.combine(c_dt.date(), dt.time(6, 30), tzinfo=UTC)
-                                h2_win_end = dt.datetime.combine(c_dt.date(), dt.time(17, 30), tzinfo=UTC)
-                                decision_cutoff = c_dt
-                                if lo_dt <= c_dt <= h1_end_dt:
-                                    decision_cutoff = min(decision_cutoff, lo_dt)
-                                if h2_win_start <= c_dt <= h2_win_end:
-                                    decision_cutoff = min(decision_cutoff, c_dt - dt.timedelta(minutes=30))
-                                if known_dt > decision_cutoff:
-                                    row_pit_errors.append(
-                                        f"Decision window PIT violation: known_at_utc={row_known_at} > cutoff={decision_cutoff.isoformat().replace('+00:00', 'Z')} for {utc_iso}"
-                                    )
-                            except ValueError:
-                                row_pit_errors.append(f"Invalid calendar row known_at_utc={row_known_at!r}")
-                        usd_cal_days.add(c_dt.date())
-                        if row.get("importance", "").upper() in ("HIGH", "CALENDAR_IMPORTANCE_HIGH", "3"):
-                            high_usd += 1
-            auth_ok, verified_no_event_days, auth_errors = _verify_calendar_authority(
-                calendar_authority, calendar_csv, usd_cal_days, base_dir=data_dir
-            )
-            if row_pit_errors:
-                auth_ok = False
-                auth_errors.extend(row_pit_errors)
-            if auth_errors:
-                report.manifest_errors.extend(auth_errors)
-            report.calendar_days_covered = len(usd_cal_days) + (verified_no_event_days if auth_ok else 0)
-            report.calendar_high_impact_usd = high_usd
-            if auth_ok and report.calendar_days_covered == 365 and report.calendar_high_impact_usd > 0:
-                report.calendar_status = "VERIFIED"
-            else:
-                report.calendar_status = "BLOCKED_DATA_AUTHORITY"
+            report.calendar_status = "BLOCKED_DATA_AUTHORITY"
 
     spec_ok, spec_errs = _verify_symbol_spec_authority(symbol_spec_authority, base_dir=data_dir)
     report.symbol_spec_ok = spec_ok

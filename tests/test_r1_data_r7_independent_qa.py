@@ -15,7 +15,7 @@ import r1_data_validator as val
 import r1_mt5_data_export as exp
 
 
-def test_verified_early_close_still_requires_preclose_windows(independent_data):
+def test_verified_early_close_still_requires_preclose_windows(independent_data, monkeypatch):
     data, kwargs = independent_data
     day = "2025-01-02"
     session_file = data / "session.json"
@@ -23,7 +23,9 @@ def test_verified_early_close_still_requires_preclose_windows(independent_data):
     old_session, old_manifest = session_file.read_bytes(), manifest_file.read_bytes()
     try:
         session = {**kwargs["session_authority"], "early_close_days": [day], "early_close_times": {day: "19:00"}}
-        session["sha256"] = write_json(session_file, {"verified_holidays": [], "early_close_days": [day], "early_close_times": {day: "19:00"}})
+        session["sha256"] = write_json(session_file, {"source": session["source"], "symbol": exp.EXPECTED_SYMBOL,
+            "server": exp.EXPECTED_SERVER, "verified_holidays": [], "early_close_days": [day], "early_close_times": {day: "19:00"}})
+        monkeypatch.setattr(val, "REPO_APPROVED_SESSION_SHA256S", frozenset({session["sha256"]}))
         manifest = json.loads(old_manifest)
         manifest["metadata"]["authority_refs"]["session_sha256"] = session["sha256"]
         write_json(manifest_file, manifest)
@@ -211,7 +213,9 @@ def test_export_valid_authority_and_reject_tampered_resume(independent_data, tmp
     session = dict(kwargs["session_authority"])
     session["verified_holidays"] = ["2025-01-02"]
     session["evidence_path"] = "qa_session_evidence.json"
-    session["sha256"] = write_json(data / session["evidence_path"], {"verified_holidays": ["2025-01-02"]})
+    session["sha256"] = write_json(data / session["evidence_path"], {"source": session["source"],
+        "symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER, "verified_holidays": ["2025-01-02"]})
+    monkeypatch.setattr(val, "REPO_APPROVED_SESSION_SHA256S", frozenset({session["sha256"]}))
     paths = {"session": data / "qa_session.json", "calendar": data / "qa_calendar.json",
              "cost": data / "qa_cost.json", "symbol_spec": data / "qa_spec.json",
              "calendar_csv": kwargs["calendar_csv"]}

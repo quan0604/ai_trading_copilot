@@ -16,14 +16,18 @@ import r1_mt5_data_export as exp
 
 
 @contextmanager
-def early_close(data, kwargs, day="2025-01-02", close="19:00"):
+def early_close(data, kwargs, day="2025-01-02", close="19:00", monkeypatch=None):
     session_file = data / "session.json"
     manifest_file = data / "ticks" / "manifest.json"
     old_session, old_manifest = session_file.read_bytes(), manifest_file.read_bytes()
     try:
-        evidence = {"verified_holidays": [], "early_close_days": [day], "early_close_times": {day: close}}
+        evidence = {"source": kwargs["session_authority"]["source"], "symbol": exp.EXPECTED_SYMBOL,
+                    "server": exp.EXPECTED_SERVER, "verified_holidays": [],
+                    "early_close_days": [day], "early_close_times": {day: close}}
         session = {**kwargs["session_authority"], **evidence}
         session["sha256"] = write_json(session_file, evidence)
+        if monkeypatch is not None:
+            monkeypatch.setattr(val, "REPO_APPROVED_SESSION_SHA256S", frozenset({session["sha256"]}))
         manifest = json.loads(old_manifest)
         manifest["metadata"]["authority_refs"]["session_sha256"] = session["sha256"]
         write_json(manifest_file, manifest)
@@ -33,7 +37,6 @@ def early_close(data, kwargs, day="2025-01-02", close="19:00"):
         manifest_file.write_bytes(old_manifest)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R8-QA-F01: H1 W=4 coverage stops at LO+3h")
 def test_h1_four_hour_window_requires_last_hour_m5(independent_data):
     data, kwargs = independent_data
     day = "2025-01-02"  # London opens at 08:00Z, H1 W=4 ends at 12:00Z.
@@ -46,7 +49,7 @@ def test_h1_four_hour_window_requires_last_hour_m5(independent_data):
     assert any(day in e and "H1 execution" in e for e in result.coverage_errors), result.coverage_errors[:5]
 
 
-def test_early_close_requires_final_minute_and_accepts_valid_quote(independent_data):
+def test_early_close_requires_final_minute_and_accepts_valid_quote(independent_data, monkeypatch):
     data, kwargs = independent_data
     day = "2025-01-02"
     def truncate(rows):
@@ -59,7 +62,7 @@ def test_early_close_requires_final_minute_and_accepts_valid_quote(independent_d
         last.update(seq_idx=str(int(last["seq_idx"]) + 1), raw_ts_ms=ms, utc_ts_ms=ms,
                     utc_iso="2025-01-02T18:59:00Z")
         return rows + [last]
-    with early_close(data, kwargs) as auth:
+    with early_close(data, kwargs, monkeypatch=monkeypatch) as auth:
         with mutate_partition(data, day, with_final_quote):
             good = val.validate_dataset(data, "ticks", **auth, validation_mode="synthetic")
         assert good.verdict == "SYNTHETIC_VALIDATED_TICKS", (good.coverage_errors[:5], good.manifest_errors[:5])
@@ -69,7 +72,6 @@ def test_early_close_requires_final_minute_and_accepts_valid_quote(independent_d
     assert any(day in e and "final minute" in e for e in bad.coverage_errors), bad.coverage_errors[:5]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R8-QA-F02: repeated timestamp and bid/ask count under different IDs")
 def test_spread_duplicate_measurements_with_relabelled_ids(independent_data, tmp_path, monkeypatch):
     _, kwargs = independent_data
     cost, data, root = make_m1_cost(kwargs, tmp_path)
@@ -104,7 +106,6 @@ def export_authorities(data, kwargs, root):
     return paths
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="R8-QA-F03: exporter misses decision cutoff PIT violation")
 def test_exporter_rejects_same_pit_violation_as_validator(independent_data, tmp_path):
     data, kwargs = independent_data
     paths = export_authorities(data, kwargs, tmp_path / "authority")
@@ -138,7 +139,6 @@ def test_exporter_rejects_same_pit_violation_as_validator(independent_data, tmp_
     with pytest.raises(ValueError, match="(?i)PIT|cutoff|decision"):
         exp._verify_export_authorities(paths, "ticks")
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R8-QA-F04: caller-authored session echo can grant early-close exemption")
 def test_unverified_session_echo_cannot_create_early_close(independent_data):
     data, kwargs = independent_data
     day = "2025-01-02"
@@ -329,3 +329,95 @@ def test_export_cli_rejects_self_declared_holiday_with_complete_inputs(independe
     assert exp.main(args) == 2
     assert "session_authority evidence content mismatch for verified_holidays" in capsys.readouterr().out
     assert not out.exists()
+
+@pytest.mark.parametrize("day,lo,close", [
+    ("2025-01-02", 8, None), ("2025-07-03", 7, None),
+    ("2025-01-02", 8, "10:30"), ("2025-07-03", 7, "09:15"),
+])
+def test_m1_h1_w4_dst_and_close_boundaries(tmp_path, monkeypatch, day, lo, close):
+    # A single-day partition isolates coverage for the named date.
+    date = dt.date.fromisoformat(day)
+    part = tmp_path / "m1"
+    part.mkdir()
+    session = None
+    if close:
+        evidence = {"source": "SYNTHETIC", "symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER,
+                    "verified_holidays": [], "early_close_days": [day], "early_close_times": {day: close}}
+        sha = write_json(tmp_path / "session.json", evidence)
+        session = {**evidence, "evidence_path": "session.json", "sha256": sha}
+        monkeypatch.setattr(val, "REPO_APPROVED_SESSION_SHA256S", frozenset({sha}))
+    end_minute = int(close[:2]) * 60 + int(close[3:]) if close else 1201
+    def write_partition(omit):
+        rows = []
+        for minute in range(end_minute):
+            if minute in omit:
+                continue
+            instant = dt.datetime.combine(date, dt.time(), dt.timezone.utc) + dt.timedelta(minutes=minute)
+            ms = int(instant.timestamp()) * 1000
+            rows.append([len(rows), ms // 1000, ms, instant.isoformat(), 0, 2000, 2001, 1999, 2000])
+        path = part / "day.csv"
+        with path.open("w", newline="", encoding="utf8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["seq_idx","raw_ts_s","utc_ts_ms","utc_iso","server_offset_h","open","high","low","close"])
+            writer.writerows(rows)
+        rec = {"mode": "m1", "status": "VERIFIED", "start_utc": day + "T00:00:00Z",
+               "end_utc": (date + dt.timedelta(days=1)).isoformat() + "T00:00:00Z",
+               "relative_path": "m1/day.csv", "sha256": digest(path), "row_count": len(rows),
+               "fetched_count": len(rows), "filtered_out_count": 0, "filter_reasons": {}}
+        write_json(part / "manifest.json", {"metadata": {}, "partitions": {day: rec}})
+    write_partition(set())
+    good = val.validate_dataset(tmp_path, "m1", session_authority=session, validation_mode="synthetic")
+    assert not any(day in e and "H1 execution" in e for e in good.coverage_errors)
+    missing_minute = min((lo + 4) * 60, end_minute) - 1
+    write_partition({missing_minute})
+    bad = val.validate_dataset(tmp_path, "m1", session_authority=session, validation_mode="synthetic")
+    assert any(day in e and "H1 execution M1" in e for e in bad.coverage_errors), bad.coverage_errors[:5]
+
+
+def test_duplicate_spread_requires_registered_source_sequences(independent_data, tmp_path, monkeypatch):
+    _, kwargs = independent_data
+    cost, data, root = make_m1_cost(kwargs, tmp_path)
+    table = json.loads((data / "spread.json").read_text(encoding="utf8"))
+    first, second = table["measurements"][:2]
+    second["utc"] = first["utc"]
+    first["source_sequence"], second["source_sequence"] = "source-1", "source-2"
+    assert any("duplicate" in e for e in val._verify_spread_measurements(table, cost))
+    records = [{k: q[k] for k in ("source_sequence", "utc", "bid", "ask")} for q in (first, second)]
+    source = {"symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER,
+              "source": table["source"], "measurements": records}
+    sha = write_json(root / "source.json", source)
+    table.update(source_evidence_path="source.json", source_evidence_sha256=sha)
+    monkeypatch.setattr(val, "REPO_TRUSTED_AUTHORITY_ROOT", root)
+    monkeypatch.setattr(val, "REPO_APPROVED_SPREAD_SOURCE_SHA256S", frozenset({sha}))
+    assert val._verify_spread_measurements(table, cost) == []
+    second["source_sequence"] = "source-1"
+    assert any("duplicate" in e for e in val._verify_spread_measurements(table, cost))
+
+
+@pytest.mark.parametrize("stamp,known,valid", [
+    ("2025-01-02T13:30:00Z", "2025-01-02T13:00:00Z", True),
+    ("2025-01-02T13:30:00Z", "2025-01-02T13:00:01Z", False),
+    ("2025-07-03T08:30:00Z", "2025-07-03T07:00:00Z", True),
+    ("2025-07-03T08:30:00Z", "2025-07-03T07:00:01Z", False),
+])
+def test_shared_calendar_pit_cutoff(tmp_path, stamp, known, valid):
+    path = tmp_path / "calendar.csv"
+    path.write_text("utc_iso,known_at_utc,currency,importance\n" +
+                    f"{stamp},{known},USD,HIGH\n", encoding="utf8")
+    _, _, errors = val._read_calendar_pit(path)
+    assert (not errors) is valid, errors
+
+
+def test_session_registry_binds_identity_and_claims(tmp_path, monkeypatch):
+    evidence = {"source": "SYNTHETIC", "symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER,
+                "verified_holidays": ["2025-01-02"]}
+    sha = write_json(tmp_path / "session.json", evidence)
+    auth = {"source": "SYNTHETIC", "sha256": sha, "evidence_path": "session.json",
+            "verified_holidays": ["2025-01-02"]}
+    ok, errors = val._verify_session_authority(auth, base_dir=tmp_path)
+    assert not ok and any("not registered" in e for e in errors)
+    monkeypatch.setattr(val, "REPO_APPROVED_SESSION_SHA256S", frozenset({sha}))
+    assert val._verify_session_authority(auth, base_dir=tmp_path) == (True, [])
+    auth["source"] = "OTHER"
+    ok, errors = val._verify_session_authority(auth, base_dir=tmp_path)
+    assert not ok and any("source" in e for e in errors)

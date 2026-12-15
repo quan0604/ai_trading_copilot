@@ -426,7 +426,7 @@ def test_f08_november_fold_sparse_and_utc_iso_mismatch(tmp_path: Path):
     assert rep_iso_bad.timestamp_errors > 0
 
 
-def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
+def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path, monkeypatch):
     class EmptyWithErrorMT5(FakeMT5):
         def copy_ticks_range(self, symbol: str, date_from: dt.datetime, date_to: dt.datetime, flags: int):
             self.tick_calls.append((symbol, date_from, date_to, flags))
@@ -509,7 +509,9 @@ def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
     assert rep_no_auth.unverified_empty_partitions == 1
 
     sess_ev = hol_dir / "sess_ev.json"
-    sess_ev.write_text(json.dumps({"verified_holidays": ["2025-01-01"]}), encoding="utf-8")
+    sess_ev.write_text(json.dumps({"source": "OANDA_SPEC", "symbol": exp.EXPECTED_SYMBOL,
+        "server": exp.EXPECTED_SERVER, "verified_holidays": ["2025-01-01"]}), encoding="utf-8")
+    monkeypatch.setattr(val, "REPO_APPROVED_SESSION_SHA256S", frozenset({exp.sha256_file(sess_ev)}))
     rep_with_auth = val.validate_dataset(
         hol_dir,
         "ticks",
