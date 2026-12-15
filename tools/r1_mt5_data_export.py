@@ -52,6 +52,10 @@ class InsufficientDiskSpaceError(RuntimeError):
     """Raised when free disk space is below the safety threshold."""
 
 
+class ManifestIdentityError(RuntimeError):
+    """Raised when resuming an export with conflicting manifest identity or bounds."""
+
+
 class MT5Client(Protocol):
     """Minimal read-only MT5 client interface for dependency injection and testing."""
 
@@ -302,6 +306,9 @@ class PartitionRecord:
     relative_path: str | None
     exported_at_utc: str
     error: str | None = None
+    fetched_count: int = 0
+    filtered_out_count: int = 0
+    filter_reasons: dict[str, int] | None = None
 
 
 def load_manifest(manifest_path: Path) -> dict[str, Any]:
@@ -451,6 +458,8 @@ def export_partition(
 
     row_count = 0
     fetched_count = 0
+    filtered_out_count = 0
+    filter_reasons: dict[str, int] = {}
     prev_utc_ms: int | None = None
     in_fold = False
 
@@ -515,6 +524,8 @@ def export_partition(
 
             # Enforce half-open [start_ms, end_ms) boundary strictly.
             if utc_ms < start_ms or utc_ms >= end_ms:
+                filtered_out_count += 1
+                filter_reasons["out_of_bounds"] = filter_reasons.get("out_of_bounds", 0) + 1
                 continue
 
             sec_part, ms_part = divmod(utc_ms, 1000)
@@ -558,6 +569,13 @@ def export_partition(
                 )
             row_count += 1
 
+    if fetched_count != filtered_out_count + row_count:
+        tmp_path.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Partition {partition_id} row reconciliation mismatch: "
+            f"fetched={fetched_count} != filtered={filtered_out_count} + written={row_count}"
+        )
+
     if row_count == 0:
         tmp_path.unlink(missing_ok=True)
         if chunk_start.weekday() == 5 or (verified_holidays is not None and partition_id in verified_holidays):
@@ -581,9 +599,25 @@ def export_partition(
             relative_path=None,
             exported_at_utc=now_iso,
             error=empty_error,
+            fetched_count=fetched_count,
+            filtered_out_count=filtered_out_count,
+            filter_reasons=filter_reasons or None,
         )
     else:
         tmp_path.replace(file_path)
+        readback_opener: Callable[..., Any] = (
+            (lambda p: gzip.open(p, "rt", encoding="utf-8", newline=""))
+            if compress
+            else (lambda p: p.open("r", encoding="utf-8", newline=""))
+        )
+        with readback_opener(file_path) as rf:
+            reader = csv.reader(rf)
+            next(reader, None)  # skip CSV header
+            readback_count = sum(1 for _ in reader)
+        if readback_count != row_count:
+            raise RuntimeError(
+                f"Partition {partition_id} readback row_count mismatch: expected={row_count} actual={readback_count}"
+            )
         digest = sha256_file(file_path)
         rel_path = file_path.relative_to(out_dir).as_posix()
         rec = PartitionRecord(
@@ -596,6 +630,9 @@ def export_partition(
             sha256=digest,
             relative_path=rel_path,
             exported_at_utc=now_iso,
+            fetched_count=fetched_count,
+            filtered_out_count=filtered_out_count,
+            filter_reasons=filter_reasons or None,
         )
 
     manifest.setdefault("partitions", {})[partition_id] = rec.__dict__
@@ -625,14 +662,47 @@ def run_export(
         spec = verify_demo_environment(client, expected_symbol=symbol)
         manifest_path = out_dir / mode / "manifest.json"
         manifest = load_manifest(manifest_path)
-        manifest["metadata"] = {
+        req_start_iso = start_utc.isoformat().replace("+00:00", "Z")
+        req_end_iso = end_utc.isoformat().replace("+00:00", "Z")
+        new_meta = {
             "symbol_spec": spec,
             "mode": mode,
-            "requested_start_utc": start_utc.isoformat().replace("+00:00", "Z"),
-            "requested_end_utc": end_utc.isoformat().replace("+00:00", "Z"),
+            "requested_start_utc": req_start_iso,
+            "requested_end_utc": req_end_iso,
             "timezone_authority": "GD0_TZ_NY_CLOSE",
             "timestamp_basis": TIMESTAMP_BASIS,
         }
+        existing_meta = manifest.get("metadata")
+        if existing_meta:
+            existing_spec = existing_meta.get("symbol_spec") or {}
+            checks = (
+                ("mode", existing_meta.get("mode"), mode),
+                ("symbol", existing_spec.get("symbol"), spec.get("symbol")),
+                ("server", existing_spec.get("server"), spec.get("server")),
+                ("company", existing_spec.get("company"), spec.get("company")),
+                ("currency", existing_spec.get("currency"), spec.get("currency")),
+                ("timezone_authority", existing_meta.get("timezone_authority"), new_meta["timezone_authority"]),
+                ("timestamp_basis", existing_meta.get("timestamp_basis"), new_meta["timestamp_basis"]),
+                ("requested_start_utc", existing_meta.get("requested_start_utc"), req_start_iso),
+                ("requested_end_utc", existing_meta.get("requested_end_utc"), req_end_iso),
+                ("symbol_spec", existing_spec, spec),
+            )
+            for field_name, old_val, new_val in checks:
+                if old_val != new_val:
+                    raise ManifestIdentityError(
+                        f"Manifest identity mismatch for '{field_name}': "
+                        f"existing={old_val!r} != requested={new_val!r}"
+                    )
+            for pid, prec in manifest.get("partitions", {}).items():
+                if prec.get("status") == "VERIFIED":
+                    p_start = prec.get("start_utc", "")
+                    p_end = prec.get("end_utc", "")
+                    if p_start < req_start_iso or p_end > req_end_iso:
+                        raise ManifestIdentityError(
+                            f"Existing VERIFIED partition {pid} [{p_start}, {p_end}) "
+                            f"conflicts with requested bounds [{req_start_iso}, {req_end_iso})"
+                        )
+        manifest["metadata"] = new_meta
         save_manifest(manifest_path, manifest)
 
         chunks = iter_utc_day_chunks(start_utc, end_utc)

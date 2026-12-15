@@ -1031,3 +1031,163 @@ def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insuf
     assert rep_ok.m1_spread_ok is True
     assert rep_ok.authority_errors == []
     assert rep_ok.verdict == "DATA_READY_M1_FALLBACK"
+
+
+def test_f14_row_count_mismatch_rejected_even_with_valid_sha(tmp_path: Path):
+    # 1. Validator rejects row_count mismatch even when SHA-256 matches
+    data_dir, cal_csv = _write_full_synthetic_dataset(tmp_path / "ticks_full", "ticks")
+    manifest_path = data_dir / "ticks" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    pid = "2024-07-01"
+    csv_path = data_dir / manifest["partitions"][pid]["relative_path"]
+    lines = csv_path.read_text(encoding="utf-8").splitlines()
+    # Keep header + exactly 2 data rows on disk, update SHA-256 to match, but set row_count=1
+    csv_path.write_text("\n".join(lines[:3]) + "\n", encoding="utf-8")
+    manifest["partitions"][pid]["sha256"] = exp.sha256_file(csv_path)
+    manifest["partitions"][pid]["row_count"] = 1
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    rep = val.validate_dataset(
+        data_dir,
+        "ticks",
+        calendar_csv=cal_csv,
+        calendar_authority=_make_calendar_authority(cal_csv),
+        cost_authority=_make_cost_authority(),
+        symbol_spec_authority=_make_symbol_spec_authority(),
+    )
+    assert rep.manifest_ok is False
+    assert any("row_count mismatch" in err and pid in err for err in rep.manifest_errors)
+    assert rep.verdict != "DATA_READY_REAL_TICKS"
+
+    # 2. export_partition tracks fetched_count == filtered_out_count + row_count and readback
+    c_start = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
+    c_end = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
+    out_of_bounds_tick = _tick(c_start - dt.timedelta(seconds=1))
+    in_bounds_1 = _tick(c_start + dt.timedelta(hours=1))
+    in_bounds_2 = _tick(c_start + dt.timedelta(hours=2))
+    client = FakeMT5(tick_batches=[[out_of_bounds_tick, in_bounds_1, in_bounds_2]])
+    exp_dir = tmp_path / "exp_f14"
+    exp_manifest: dict = {"partitions": {}, "metadata": {}}
+
+    rec = exp.export_partition(
+        client,
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        chunk_start=c_start,
+        chunk_end=c_end,
+        out_dir=exp_dir,
+        manifest=exp_manifest,
+        backoff_sec=0.0,
+        min_free_bytes=0,
+        compress=False,
+    )
+    assert rec.status == "VERIFIED"
+    assert rec.row_count == 2
+    assert rec.fetched_count == 3
+    assert rec.filtered_out_count == 1
+    assert rec.filter_reasons == {"out_of_bounds": 1}
+    assert rec.fetched_count == rec.filtered_out_count + rec.row_count
+
+    # Backward-compatible resume when legacy manifest entry lacks new optional fields
+    for legacy_key in ("fetched_count", "filtered_out_count", "filter_reasons"):
+        exp_manifest["partitions"][rec.partition_id].pop(legacy_key, None)
+    resumed = exp.export_partition(
+        client,
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        chunk_start=c_start,
+        chunk_end=c_end,
+        out_dir=exp_dir,
+        manifest=exp_manifest,
+        backoff_sec=0.0,
+        min_free_bytes=0,
+        compress=False,
+    )
+    assert resumed.status == "VERIFIED"
+    assert resumed.row_count == 2
+
+
+def test_f15_resume_identity_conflict_does_not_mutate_manifest(tmp_path: Path):
+    c_start = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
+    c_end = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
+    out_dir = tmp_path / "exp_f15"
+
+    client = FakeMT5(tick_batches=[[_tick(c_start + dt.timedelta(hours=1))]])
+    exp.run_export(
+        client,
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=c_start,
+        end_utc=c_end,
+        out_dir=out_dir,
+        backoff_sec=0.0,
+        min_free_bytes=0,
+        compress=False,
+    )
+
+    manifest_path = out_dir / "ticks" / "manifest.json"
+    original_bytes = manifest_path.read_bytes()
+
+    # 1. Conflicting requested_end_utc
+    with pytest.raises(exp.ManifestIdentityError):
+        exp.run_export(
+            FakeMT5(),
+            symbol=exp.EXPECTED_SYMBOL,
+            mode="ticks",
+            start_utc=c_start,
+            end_utc=c_end + dt.timedelta(days=1),
+            out_dir=out_dir,
+            backoff_sec=0.0,
+            min_free_bytes=0,
+            compress=False,
+        )
+    assert manifest_path.read_bytes() == original_bytes
+
+    # 2. Conflicting requested_start_utc
+    with pytest.raises(exp.ManifestIdentityError):
+        exp.run_export(
+            FakeMT5(),
+            symbol=exp.EXPECTED_SYMBOL,
+            mode="ticks",
+            start_utc=c_start - dt.timedelta(days=1),
+            end_utc=c_end,
+            out_dir=out_dir,
+            backoff_sec=0.0,
+            min_free_bytes=0,
+            compress=False,
+        )
+    assert manifest_path.read_bytes() == original_bytes
+
+    # 3. Conflicting symbol_spec (e.g. swap_long changed)
+    with pytest.raises(exp.ManifestIdentityError):
+        exp.run_export(
+            FakeMT5(symbol_overrides={"swap_long": -9.99}),
+            symbol=exp.EXPECTED_SYMBOL,
+            mode="ticks",
+            start_utc=c_start,
+            end_utc=c_end,
+            out_dir=out_dir,
+            backoff_sec=0.0,
+            min_free_bytes=0,
+            compress=False,
+        )
+    assert manifest_path.read_bytes() == original_bytes
+
+    # 4. Conflicting timezone_authority in existing manifest
+    tampered = json.loads(original_bytes.decode("utf-8"))
+    tampered["metadata"]["timezone_authority"] = "UTC_NAIVE"
+    manifest_path.write_text(json.dumps(tampered), encoding="utf-8")
+    tampered_bytes = manifest_path.read_bytes()
+    with pytest.raises(exp.ManifestIdentityError):
+        exp.run_export(
+            FakeMT5(),
+            symbol=exp.EXPECTED_SYMBOL,
+            mode="ticks",
+            start_utc=c_start,
+            end_utc=c_end,
+            out_dir=out_dir,
+            backoff_sec=0.0,
+            min_free_bytes=0,
+            compress=False,
+        )
+    assert manifest_path.read_bytes() == tampered_bytes

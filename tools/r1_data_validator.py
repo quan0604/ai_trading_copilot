@@ -368,9 +368,11 @@ def validate_dataset(
         p_start_ms = int(parse_utc_iso(rec["start_utc"]).timestamp() * 1000)
         p_end_ms = int(parse_utc_iso(rec["end_utc"]).timestamp() * 1000)
         prev_seq = None
+        part_rows = 0
 
         for row in _iter_csv_rows(fpath):
             report.total_rows += 1
+            part_rows += 1
             utc_ms = int(row["utc_ts_ms"])
             seq_idx = int(row["seq_idx"])
 
@@ -434,6 +436,12 @@ def validate_dataset(
                     h2_m15_buckets[u_date].add(utc_ms // 900_000)
                 if u_dt.hour == 20:
                     exit_20z_days.add(u_date)
+
+        if part_rows != rec.get("row_count"):
+            report.manifest_ok = False
+            report.manifest_errors.append(
+                f"Partition {part_id} row_count mismatch: manifest={rec.get('row_count')} actual={part_rows}"
+            )
 
     # Require >= 101 complete D1 days (100 completed bars + 1 prior close) and >= 201 M15 bars.
     complete_d1_days = {
