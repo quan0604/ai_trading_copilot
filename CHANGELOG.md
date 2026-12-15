@@ -1,3 +1,13 @@
+# [R1-EXP-001] 2026-12-15 — HistData exploratory research protocol
+
+Theo R1-DO-033, thiết kế chương trình exploratory riêng cho HistData XAUUSD ticks, tái sử dụng H1/H2 theo preregistration hiện hữu và xác định timezone/gap/cost/calendar sensitivities, dataset windows, metrics, acceptance, independent QA, roadmap cùng dependency map. Calendar hồi cứu được tách riêng và không tuyên bố PIT; giá/chi phí tính bằng quote-distance. Chỉ thay đổi tài liệu; không tải full dataset, chạy backtest, mở DEV/HOLDOUT, sửa preregistration/production tooling hoặc commit raw. Dừng tại `READY_FOR_REVIEW`.
+
+| File | SHA-256 trước | SHA-256 sau |
+|---|---|---|
+| `docs/research/exploratory/RESEARCH_PROTOCOL.md` | Mới | `8326659d09cbc1696303be34800612b681a4e7779cb548530c1c12e556f494cc` |
+| `docs/research/exploratory/IMPLEMENTATION_PLAN.md` | Mới | `e390cdbc3019399a46c5c50448049bf3bd22abd8289310f3064282d77a5f803b` |
+| `CHANGELOG.md` | `e1f378b7b2be373141fd495114377df49a3945ebdb508ff06d494906b40e9fcb` | Xem commit |
+
 # [R1-FREE-DATA-003] 2026-12-15 — HistData Source Qualification
 
 Theo R1-DO-032, tải lại raw ZIP pilot (hash khớp R1-FREE-DATA-002) và sáu archive tháng 3/10/11 của 2024–2025 qua free browser flow. Đối chiếu DST theo NIST, giá theo CME Gold futures và ghi rõ giới hạn khác spot. Quyền tải/nghiên cứu cá nhân phù hợp với mục đích HistData nêu; timezone raw vẫn `UNKNOWN` do gap chuyển giờ không khớp một crosswalk xác nhận, đơn vị giá chỉ provisional. Kết luận `NO-GO` cho dataset UTC-ready; bàn giao contract/adapter riêng và giới hạn tái sử dụng P01. Raw ZIP ở ngoài repo. Không sửa code/validator/exporter/preregistration; không chạy tests, backtest, DEV hoặc HOLDOUT.
