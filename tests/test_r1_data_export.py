@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import gzip
 import json
@@ -109,11 +110,10 @@ class FakeMT5:
 
 
 def _tick(utc_dt: dt.datetime, bid: float = 2650.10, ask: float = 2650.40, flags: int = 6) -> dict:
-    utc_ms = int(utc_dt.timestamp() * 1000)
-    srv_ms = exp.utc_ms_to_server_epoch_ms(utc_ms)
+    utc_ms = exp.datetime_to_utc_ms(utc_dt)
     return {
-        "time": srv_ms // 1000,
-        "time_msc": srv_ms,
+        "time": utc_ms // 1000,
+        "time_msc": utc_ms,
         "bid": bid,
         "ask": ask,
         "last": bid,
@@ -124,10 +124,9 @@ def _tick(utc_dt: dt.datetime, bid: float = 2650.10, ask: float = 2650.40, flags
 
 
 def _m1(utc_dt: dt.datetime, o: float = 2650.0, h: float = 2651.0, l: float = 2649.5, c: float = 2650.5) -> dict:
-    utc_ms = int(utc_dt.timestamp() * 1000)
-    srv_ms = exp.utc_ms_to_server_epoch_ms(utc_ms)
+    utc_ms = exp.datetime_to_utc_ms(utc_dt)
     return {
-        "time": srv_ms // 1000,
+        "time": utc_ms // 1000,
         "open": o,
         "high": h,
         "low": l,
@@ -308,7 +307,8 @@ def test_validator_warmup_coverage_and_calendar_authority(tmp_path: Path):
 
 
 def test_f08_spring_forward_gap_rejected_and_validator_detects_double_offset(tmp_path: Path):
-    assert exp.TIMESTAMP_BASIS == "MT5_SERVER_EPOCH_GD0_TZ_NY_CLOSE"
+    assert exp.TIMESTAMP_BASIS == "PYTHON_MT5_UTC_EPOCH"
+    assert exp.MQL5_SERVER_TIMESTAMP_BASIS == "MT5_SERVER_EPOCH_GD0_TZ_NY_CLOSE"
 
     # 2025-03-09 09:30 server time is inside US spring-forward gap (09:00-09:59 server on 2nd Sun Mar)
     gap_srv_ms = exp.datetime_to_utc_ms(dt.datetime(2025, 3, 9, 9, 30, tzinfo=UTC))
@@ -367,14 +367,15 @@ def test_f08_spring_forward_gap_rejected_and_validator_detects_double_offset(tmp
 
 
 def test_f08_november_fold_sparse_and_utc_iso_mismatch(tmp_path: Path):
-    # Sparse November fold: only 06:30Z (offset=2) present at 08:30 server time
+    # Sparse November fold MQL5 server wall-time conversion: 06:30Z (offset=2) at 08:30 server time
     d0 = dt.datetime(2025, 11, 2, 0, 0, tzinfo=UTC)
     d1 = dt.datetime(2025, 11, 3, 0, 0, tzinfo=UTC)
     f2_utc = dt.datetime(2025, 11, 2, 6, 30, tzinfo=UTC)
     f2_ms = exp.datetime_to_utc_ms(f2_utc)
     srv_ms = exp.utc_ms_to_server_epoch_ms(f2_ms)
+    assert exp.server_epoch_ms_to_utc_ms(srv_ms, is_dst_fold=True) == (f2_ms, 2)
 
-    # Export a dummy tick first so manifest & directory structure exist
+    # Export a Python MT5 UTC-epoch tick, then verify valid UTC row passes and utc_iso mismatch fails
     exp.run_export(
         FakeMT5(tick_batches=[[_tick(dt.datetime(2025, 11, 2, 4, 0, tzinfo=UTC))]]),
         symbol=exp.EXPECTED_SYMBOL,
@@ -390,10 +391,10 @@ def test_f08_november_fold_sparse_and_utc_iso_mismatch(tmp_path: Path):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     csv_path = tmp_path / manifest["partitions"]["2025-11-02"]["relative_path"]
 
-    # Write a sparse fold row (06:30Z, offset=2) directly
+    # Valid Python MT5 UTC-epoch row (raw_ts_ms == utc_ts_ms, server_offset_h == 0)
     csv_path.write_text(
         "seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags\n"
-        f"0,{srv_ms},{f2_ms},2025-11-02T06:30:00.000Z,2,2650.10,2650.40,2650.10,0,0.0,6\n",
+        f"0,{f2_ms},{f2_ms},2025-11-02T06:30:00.000Z,0,2650.10,2650.40,2650.10,0,0.0,6\n",
         encoding="utf-8",
     )
     manifest["partitions"]["2025-11-02"]["sha256"] = exp.sha256_file(csv_path)
@@ -406,7 +407,7 @@ def test_f08_november_fold_sparse_and_utc_iso_mismatch(tmp_path: Path):
     # Now corrupt utc_iso while keeping utc_ts_ms -> timestamp_errors > 0
     csv_path.write_text(
         "seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags\n"
-        f"0,{srv_ms},{f2_ms},2025-11-02T05:30:00.000Z,2,2650.10,2650.40,2650.10,0,0.0,6\n",
+        f"0,{f2_ms},{f2_ms},2025-11-02T05:30:00.000Z,0,2650.10,2650.40,2650.10,0,0.0,6\n",
         encoding="utf-8",
     )
     manifest["partitions"]["2025-11-02"]["sha256"] = exp.sha256_file(csv_path)
@@ -647,12 +648,22 @@ def _write_250d_usd_calendar(cal_csv: Path) -> Path:
 
 def _format_csv_row(mode: str, seq: int, utc_dt: dt.datetime) -> str:
     utc_ms = exp.datetime_to_utc_ms(utc_dt)
-    srv_ms = exp.utc_ms_to_server_epoch_ms(utc_ms)
-    _, offset_h = exp.server_epoch_ms_to_utc_ms(srv_ms)
     utc_iso = utc_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    bid = 2650.10 + (0.50 if seq % 2 else 0.0)
+    ask = bid + 0.30
     if mode == "ticks":
-        return f"{seq},{srv_ms},{utc_ms},{utc_iso},{offset_h},2650.10,2650.40,2650.10,0,0.0,6"
-    return f"{seq},{srv_ms // 1000},{utc_ms},{utc_iso},{offset_h},2650.0,2651.0,2649.5,2650.5,42,320,0"
+        return f"{seq},{utc_ms},{utc_ms},{utc_iso},0,{bid:.2f},{ask:.2f},{bid:.2f},0,0.0,6"
+    return f"{seq},{utc_ms // 1000},{utc_ms},{utc_iso},0,2650.0,2651.0,2649.5,2650.5,42,320,0"
+
+
+def _make_session_authority(**overrides: Any) -> dict[str, Any]:
+    sess: dict[str, Any] = {
+        "source": "OANDA_Global-Demo-1_SPEC",
+        "sha256": "b" * 64,
+        "verified_holidays": [],
+    }
+    sess.update(overrides)
+    return sess
 
 
 def _write_full_synthetic_dataset(
@@ -661,7 +672,7 @@ def _write_full_synthetic_dataset(
     *,
     drop_h2_on: dt.date | None = None,
 ) -> tuple[Path, Path]:
-    """Generate complete [2024-07-01, 2026-01-01) partitions for positive/outage tests."""
+    """Generate complete [2024-07-01, 2026-01-01) partitions with real closed bars for positive/outage tests."""
     part_dir = root / mode
     part_dir.mkdir(parents=True, exist_ok=True)
     header = (
@@ -669,7 +680,9 @@ def _write_full_synthetic_dataset(
         if mode == "ticks"
         else "seq_idx,raw_ts_s,utc_ts_ms,utc_iso,server_offset_h,open,high,low,close,tick_volume,spread,real_volume"
     )
-    hours = (0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 23)
+    # 5-minute grid from 00:00Z to 20:55Z (252 rows/weekday): covers H1 Asian (96 M5),
+    # H1 exec (36 M5), H2 (40 M15), 20:00Z exit, and 21 UTC hours / 84 M15 bars per warm-up D1.
+    step_minutes = list(range(0, 21 * 60, 5))
     partitions: dict[str, dict] = {}
     cur = dt.date(2024, 7, 1)
     end = dt.date(2026, 1, 1)
@@ -680,6 +693,7 @@ def _write_full_synthetic_dataset(
         end_utc = f"{next_day.isoformat()}T00:00:00Z"
         if cur.weekday() >= 5:
             partitions[part_id] = {
+                "mode": mode,
                 "status": "EMPTY_HOLIDAY",
                 "start_utc": start_utc,
                 "end_utc": end_utc,
@@ -689,14 +703,17 @@ def _write_full_synthetic_dataset(
             csv_path = part_dir / f"{part_id}.csv"
             rows = [header]
             seq = 0
-            for hr in hours:
+            day_base = dt.datetime(cur.year, cur.month, cur.day, 0, 0, tzinfo=UTC)
+            for mins in step_minutes:
+                hr = mins // 60
                 if drop_h2_on == cur and 7 <= hr < 17:
                     continue
-                row_dt = dt.datetime(cur.year, cur.month, cur.day, hr, 0, tzinfo=UTC)
+                row_dt = day_base + dt.timedelta(minutes=mins)
                 rows.append(_format_csv_row(mode, seq, row_dt))
                 seq += 1
             csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
             partitions[part_id] = {
+                "mode": mode,
                 "status": "VERIFIED",
                 "relative_path": f"{mode}/{part_id}.csv",
                 "sha256": exp.sha256_file(csv_path),
@@ -707,7 +724,19 @@ def _write_full_synthetic_dataset(
         cur = next_day
 
     manifest = {
-        "metadata": {"timestamp_basis": exp.TIMESTAMP_BASIS},
+        "metadata": {
+            "dataset_id": exp.DATASET_ID,
+            "mode": mode,
+            "timestamp_basis": exp.TIMESTAMP_BASIS,
+            "timezone_authority": exp.TIMEZONE_AUTHORITY,
+            "tz_mapping_hash": exp.TZ_MAPPING_HASH,
+            "symbol_spec": {
+                "symbol": exp.EXPECTED_SYMBOL,
+                "server": exp.EXPECTED_SERVER,
+                "company": exp.EXPECTED_COMPANY,
+                "currency": exp.EXPECTED_CURRENCY,
+            },
+        },
         "partitions": partitions,
     }
     (part_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -792,14 +821,19 @@ def test_f11_positive_controls_full_synthetic_ticks_and_m1(tmp_path: Path, mode:
         mode,
         calendar_csv=cal_csv,
         calendar_authority=_make_calendar_authority(cal_csv),
+        session_authority=_make_session_authority(),
         cost_authority=_make_cost_authority(),
         symbol_spec_authority=_make_symbol_spec_authority(),
     )
     assert rep.missing_partitions == 0
+    assert rep.extra_partitions == 0
     assert rep.coverage_errors == []
     assert rep.prev_close_ready is True
     assert rep.atr_d1_seed_ready is True
     assert rep.atr_m15_seed_ready is True
+    assert rep.warmup_prev_close is not None and rep.warmup_prev_close > 0
+    assert rep.warmup_atr_d1_seed is not None and rep.warmup_atr_d1_seed > 0
+    assert rep.warmup_atr_m15_seed is not None and rep.warmup_atr_m15_seed > 0
     assert rep.warmup_ok is True
     assert rep.verdict == expected_verdict
 
@@ -808,8 +842,9 @@ def _make_calendar_authority(
     cal_csv: Path,
     *,
     point_in_time_verified: Any = True,
+    pit_method: str | None = "PRE_RELEASE_SCHEDULE",
     source: str | None = "mt5_calendar_pit_export",
-    known_at_utc: str | None = "2025-12-31T23:59:59Z",
+    known_at_utc: str | None = "2024-12-31T23:59:59Z",
     verified_no_event_days: list[str] | int = (),
     sha_override: str | None = None,
 ) -> dict[str, Any]:
@@ -820,6 +855,8 @@ def _make_calendar_authority(
         if isinstance(verified_no_event_days, (list, tuple, set))
         else verified_no_event_days,
     }
+    if pit_method is not None:
+        manifest["pit_method"] = pit_method
     if source is not None:
         manifest["source"] = source
     if known_at_utc is not None:
@@ -934,6 +971,10 @@ def test_f12_calendar_pit_authority_rejects_eur_low_and_hash_mismatch(tmp_path: 
 def _make_symbol_spec_authority(**overrides: Any) -> dict[str, Any]:
     spec: dict[str, Any] = {
         "period": "2025",
+        "source": "OANDA_Global-Demo-1_SPEC_2025",
+        "sha256": "c" * 64,
+        "effective_from_utc": "2025-01-01T00:00:00Z",
+        "effective_to_utc": "2026-01-01T00:00:00Z",
         "symbol": exp.EXPECTED_SYMBOL,
         "currency": "USD",
         "digits": 3,
@@ -951,9 +992,19 @@ def _make_symbol_spec_authority(**overrides: Any) -> dict[str, Any]:
 def _make_cost_authority(**overrides: Any) -> dict[str, Any]:
     cost: dict[str, Any] = {
         "period": "2025",
+        "source": "OANDA_Global-Demo-1_COST_2025",
+        "sha256": "d" * 64,
+        "effective_from_utc": "2025-01-01T00:00:00Z",
+        "effective_to_utc": "2026-01-01T00:00:00Z",
+        "commission_usd": 0.0,
+        "fee_usd": 0.0,
+        "swap_long": -6.51,
+        "swap_short": 2.98,
         "commission_verified": True,
         "fee_verified": True,
         "swap_verified": True,
+        "m1_fallback_authorized": True,
+        "m1_authorization_ref": "R1-DO-M1-TEST",
         "hourly_spread_samples": {str(h): 30 for h in (*range(0, 22), 23)},
     }
     cost.update(overrides)
@@ -1024,6 +1075,7 @@ def test_f13_and_plan_f03_reject_wrong_currency_missing_cost_authority_and_insuf
         "m1",
         calendar_csv=cal_csv,
         calendar_authority=cal_auth,
+        session_authority=_make_session_authority(),
         cost_authority=_make_cost_authority(),
         symbol_spec_authority=_make_symbol_spec_authority(),
     )
@@ -1277,3 +1329,295 @@ def test_f16_and_plan_f01_f02_f04_hygiene(tmp_path: Path):
     rep_trav = val.validate_dataset(tmp_path / "trav", "ticks")
     assert rep_trav.manifest_ok is False
     assert any("2025-01-02" in err for err in rep_trav.manifest_errors)
+
+
+def test_r2_f01_python_mt5_uses_true_utc_without_server_offset(tmp_path: Path):
+    # Python MetaTrader5 API accepts and returns true UTC epochs; no +2h/+3h shift should occur.
+    d0 = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
+    d1 = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
+    t_utc = dt.datetime(2025, 1, 2, 8, 30, 0, 250000, tzinfo=UTC)
+    t_utc_ms = exp.datetime_to_utc_ms(t_utc)
+    utc_tick = {
+        "time": t_utc_ms // 1000,
+        "time_msc": t_utc_ms,
+        "bid": 2650.10,
+        "ask": 2650.40,
+        "last": 2650.10,
+        "volume": 0,
+        "volume_real": 0.0,
+        "flags": 6,
+    }
+    client = FakeMT5(tick_batches=[[utc_tick]])
+    manifest = exp.run_export(
+        client,
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=d0,
+        end_utc=d1,
+        out_dir=tmp_path,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+    )
+    assert client.tick_calls[0][1] == d0
+    assert client.tick_calls[0][2] == d1
+    assert manifest["metadata"]["timestamp_basis"] == "PYTHON_MT5_UTC_EPOCH"
+    fpath = tmp_path / manifest["partitions"]["2025-01-02"]["relative_path"]
+    with gzip.open(fpath, "rt", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 1
+    assert int(rows[0]["raw_ts_ms"]) == t_utc_ms
+    assert int(rows[0]["utc_ts_ms"]) == t_utc_ms
+    assert int(rows[0]["server_offset_h"]) == 0
+    assert rows[0]["utc_iso"] == "2025-01-02T08:30:00.250Z"
+
+
+def test_r2_f06_exporter_locks_symbol_to_xauusd_sml():
+    with pytest.raises(exp.DemoGuardError, match="XAUUSD.sml"):
+        exp.verify_demo_environment(FakeMT5(), expected_symbol="EURUSD")
+
+
+def test_r2_f07_exporter_cli_returns_nonzero_on_empty_unverified(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    fake_mt5 = FakeMT5(tick_batches=[[]])
+    monkeypatch.setitem(sys.modules, "MetaTrader5", fake_mt5)
+    monkeypatch.setattr(exp, "DEFAULT_MIN_FREE_BYTES", 1)
+    rc = exp.main([
+        "--mode", "ticks",
+        "--start-utc", "2025-01-02T00:00:00Z",
+        "--end-utc", "2025-01-03T00:00:00Z",
+        "--out-dir", str(tmp_path),
+        "--backoff-sec", "0",
+    ])
+    assert rc == 2
+
+
+def test_r2_f08_immutable_dataset_identity_mapping_hash_and_authority_refs_on_resume(tmp_path: Path):
+    d0 = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
+    d1 = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
+    t_utc_ms = exp.datetime_to_utc_ms(dt.datetime(2025, 1, 2, 10, 0, tzinfo=UTC))
+    tick = {"time": t_utc_ms // 1000, "time_msc": t_utc_ms, "bid": 2650.1, "ask": 2650.4, "last": 2650.1, "volume": 0, "volume_real": 0.0, "flags": 6}
+    auth_refs = {"calendar_sha256": "abc123", "session_sha256": "def456"}
+    manifest = exp.run_export(
+        FakeMT5(tick_batches=[[tick]]),
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=d0,
+        end_utc=d1,
+        out_dir=tmp_path,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+        authority_refs=auth_refs,
+    )
+    meta = manifest["metadata"]
+    assert meta["dataset_id"] == exp.DATASET_ID
+    assert isinstance(meta["tz_mapping_hash"], str) and len(meta["tz_mapping_hash"]) == 64
+    assert meta["authority_refs"] == auth_refs
+
+    manifest_path = tmp_path / "ticks" / "manifest.json"
+    before_bytes = manifest_path.read_bytes()
+
+    with pytest.raises(exp.ManifestIdentityError, match="authority_refs"):
+        exp.run_export(
+            FakeMT5(),
+            symbol=exp.EXPECTED_SYMBOL,
+            mode="ticks",
+            start_utc=d0,
+            end_utc=d1,
+            out_dir=tmp_path,
+            backoff_sec=0.0,
+            min_free_bytes=1,
+            authority_refs={"calendar_sha256": "CHANGED", "session_sha256": "def456"},
+        )
+    assert manifest_path.read_bytes() == before_bytes
+
+
+def test_r2_f05_rejects_identity_mismatch_partition_mode_overlap_and_extra_partitions(tmp_path: Path):
+    # 1. Wrong metadata identity (symbol/server/mode/dataset_id/tz_mapping_hash) -> manifest_ok=False
+    d = tmp_path / "id_bad"
+    (d / "ticks").mkdir(parents=True, exist_ok=True)
+    bad_meta = {
+        "metadata": {
+            "dataset_id": "WRONG_ID",
+            "mode": "m1",
+            "timestamp_basis": exp.TIMESTAMP_BASIS,
+            "timezone_authority": "GD0_TZ_NY_CLOSE",
+            "tz_mapping_hash": "wrong",
+            "symbol_spec": {"symbol": "EURUSD", "server": "BAD", "company": "BAD", "currency": "EUR"},
+        },
+        "partitions": {},
+    }
+    (d / "ticks" / "manifest.json").write_text(json.dumps(bad_meta), encoding="utf-8")
+    rep_id = val.validate_dataset(d, "ticks")
+    assert rep_id.manifest_ok is False
+
+    # 2. Extra partition outside [2024-07-01, 2026-01-01), wrong partition mode, wrong bounds, and overlap
+    d2 = tmp_path / "part_bad"
+    (d2 / "ticks").mkdir(parents=True, exist_ok=True)
+    extra_manifest = {
+        "metadata": {
+            "dataset_id": exp.DATASET_ID,
+            "mode": "ticks",
+            "timestamp_basis": exp.TIMESTAMP_BASIS,
+            "timezone_authority": exp.TIMEZONE_AUTHORITY,
+            "tz_mapping_hash": exp.TZ_MAPPING_HASH,
+            "symbol_spec": {"symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER, "company": exp.EXPECTED_COMPANY, "currency": exp.EXPECTED_CURRENCY},
+        },
+        "partitions": {
+            "2024-06-30": {
+                "status": "EMPTY_HOLIDAY",
+                "mode": "m1",
+                "start_utc": "2024-06-30T00:00:00Z",
+                "end_utc": "2024-07-01T00:00:00Z",
+            },
+            "2025-01-04": {
+                "status": "EMPTY_HOLIDAY",
+                "mode": "ticks",
+                "start_utc": "2025-01-04T00:00:00Z",
+                "end_utc": "2025-01-05T12:00:00Z",  # wrong end_utc and overlaps 2025-01-05
+            },
+            "2025-01-05": {
+                "status": "EMPTY_HOLIDAY",
+                "mode": "ticks",
+                "start_utc": "2025-01-05T00:00:00Z",
+                "end_utc": "2025-01-06T00:00:00Z",
+            },
+        },
+    }
+    (d2 / "ticks" / "manifest.json").write_text(json.dumps(extra_manifest), encoding="utf-8")
+    rep_part = val.validate_dataset(d2, "ticks")
+    assert rep_part.manifest_ok is False
+    assert rep_part.extra_partitions == 1
+    assert any("overlap" in e.lower() or "bounds" in e.lower() for e in rep_part.manifest_errors)
+
+
+def test_r2_f07_validator_cli_accepts_session_authority_json(tmp_path: Path):
+    sess_path = tmp_path / "session_auth.json"
+    sess_path.write_text(json.dumps({"source": "OANDA_SPEC", "sha256": "a" * 64, "verified_holidays": ["2025-01-01"]}), encoding="utf-8")
+    # Just verify CLI parses --session-authority-json without SystemExit(2)
+    rc = val.main(["--data-dir", str(tmp_path), "--mode", "ticks", "--session-authority-json", str(sess_path)])
+    assert rc == 1  # DATA_PARTIAL/missing manifest, but CLI accepted --session-authority-json
+
+
+def test_r2_f02_rejects_15_row_per_day_sparse_coverage_and_computes_real_atr_seeds(tmp_path: Path):
+    # A day with only 1 H1 M5 bar and 1 H2 M15 bar (like the old 15-row/day positive control) must fail R2-F02!
+    d = tmp_path / "sparse_day"
+    part_dir = d / "m1" / "2025-01"
+    part_dir.mkdir(parents=True, exist_ok=True)
+    # Build 1 day 2025-01-02 with only 3 rows (1 in H1, 1 in H2, 1 in 20Z)
+    fpath = part_dir / "XAUUSD_sml_m1_2025-01-02.csv"
+    rows = []
+    for seq, hr in enumerate((0, 7, 20)):
+        ts_dt = dt.datetime(2025, 1, 2, hr, 0, tzinfo=UTC)
+        ms = exp.datetime_to_utc_ms(ts_dt)
+        rows.append(f"{seq},{ms // 1000},{ms},{ts_dt.strftime('%Y-%m-%dT%H:%M:%S.000Z')},0,2650.0,2651.0,2649.5,2650.5,42,320,0\n")
+    fpath.write_text(
+        "seq_idx,raw_ts_s,utc_ts_ms,utc_iso,server_offset_h,open,high,low,close,tick_volume,spread_pts,real_volume\n"
+        + "".join(rows),
+        encoding="utf-8",
+    )
+    manifest = {
+        "metadata": {
+            "dataset_id": exp.DATASET_ID,
+            "mode": "m1",
+            "timestamp_basis": exp.TIMESTAMP_BASIS,
+            "timezone_authority": exp.TIMEZONE_AUTHORITY,
+            "tz_mapping_hash": exp.TZ_MAPPING_HASH,
+            "symbol_spec": {"symbol": exp.EXPECTED_SYMBOL, "server": exp.EXPECTED_SERVER, "company": exp.EXPECTED_COMPANY, "currency": exp.EXPECTED_CURRENCY},
+        },
+        "partitions": {
+            "2025-01-02": {
+                "partition_id": "2025-01-02",
+                "mode": "m1",
+                "start_utc": "2025-01-02T00:00:00Z",
+                "end_utc": "2025-01-03T00:00:00Z",
+                "status": "VERIFIED",
+                "row_count": 3,
+                "sha256": exp.sha256_file(fpath),
+                "relative_path": "m1/2025-01/XAUUSD_sml_m1_2025-01-02.csv",
+            }
+        },
+    }
+    (d / "m1" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    rep = val.validate_dataset(d, "m1")
+    assert any("H1" in e and "84" in e or "96" in e for e in rep.coverage_errors)
+    assert any("H2" in e and "40" in e for e in rep.coverage_errors)
+    assert rep.warmup_atr_d1_seed is None
+    assert rep.warmup_atr_m15_seed is None
+
+
+def test_r2_f03_calendar_pit_rejects_retrospective_known_at_bare_int_no_event_and_boolean_only(tmp_path: Path):
+    cal_csv = tmp_path / "cal.csv"
+    lines = ["event_id,occurrence_id,event_name,currency,importance,utc_iso,known_at_utc\n"]
+    for i in range(250):
+        day = dt.date(2025, 1, 1) + dt.timedelta(days=i)
+        lines.append(f"{i+1},{i+100},NFP,USD,HIGH,{day.isoformat()}T13:30:00Z,{day.isoformat()}T00:00:00Z\n")
+    cal_csv.write_text("".join(lines), encoding="utf-8")
+    sha = exp.sha256_file(cal_csv)
+
+    # 1. Bare integer verified_no_event_days (no date list) must be rejected
+    ok1, _, errs1 = val._verify_calendar_authority(
+        {"point_in_time_verified": True, "source": "MQL5", "known_at_utc": "2024-12-31T00:00:00Z", "calendar_sha256": sha, "pit_method": "PRE_RELEASE_SCHEDULE", "verified_no_event_days": 115},
+        cal_csv,
+        set(),
+    )
+    assert ok1 is False and any("verified_no_event_days" in e for e in errs1)
+
+    # 2. Retrospective known_at_utc (> DEV_START or > event time) must be rejected
+    ok2, _, errs2 = val._verify_calendar_authority(
+        {"point_in_time_verified": True, "source": "MQL5", "known_at_utc": "2026-12-14T00:00:00Z", "calendar_sha256": sha, "pit_method": "PRE_RELEASE_SCHEDULE", "verified_no_event_days": []},
+        cal_csv,
+        set(),
+    )
+    assert ok2 is False and any("retrospective" in e.lower() or "known_at_utc" in e for e in errs2)
+
+    # 3. Boolean-only without pit_method/evidence_ref must be rejected
+    ok3, _, errs3 = val._verify_calendar_authority(
+        {"point_in_time_verified": True, "source": "MQL5", "known_at_utc": "2024-12-31T00:00:00Z", "calendar_sha256": sha, "verified_no_event_days": []},
+        cal_csv,
+        set(),
+    )
+    assert ok3 is False and any("pit_method" in e or "evidence" in e for e in errs3)
+
+
+def test_r2_f04_cost_and_spec_require_real_values_provenance_hash_effective_period_and_m1_auth():
+    # Missing provenance, sha256, effective period, or real cost values must fail
+    ok_spec, errs_spec = val._verify_symbol_spec_authority({
+        "period": "2025",
+        "symbol": exp.EXPECTED_SYMBOL,
+        "currency": exp.EXPECTED_CURRENCY,
+        **exp.EXPECTED_SYMBOL_SPEC,
+    })
+    assert ok_spec is False and any("source" in e or "sha256" in e or "effective" in e for e in errs_spec)
+
+    ok_cost, _, errs_cost = val._verify_cost_authority({"period": "2025", "verified": True}, "ticks")
+    assert ok_cost is False and any("commission_usd" in e or "source" in e or "sha256" in e for e in errs_cost)
+
+    # M1 mode without m1_fallback_authorized=True + m1_authorization_ref must fail even if hourly samples >= 30
+    ok_m1, _, errs_m1 = val._verify_cost_authority(
+        {
+            "period": "2025",
+            "verified": True,
+            "source": "OANDA_HIST",
+            "sha256": "a" * 64,
+            "effective_from_utc": "2025-01-01T00:00:00Z",
+            "effective_to_utc": "2026-01-01T00:00:00Z",
+            "commission_usd": 0.0,
+            "fee_usd": 0.0,
+            "swap_long": -6.51,
+            "swap_short": 2.98,
+            "hourly_spread_samples": {str(h): 30 for h in (*range(0, 22), 23)},
+        },
+        "m1",
+    )
+    assert ok_m1 is False and any("m1_fallback_authorized" in e or "m1_authorization_ref" in e for e in errs_m1)
+
+
+def test_r2_f06_mql5_calendar_company_currency_guard_and_dst_ambiguity():
+    mq5_path = Path(__file__).resolve().parents[1] / "tools" / "mql5" / "R1_ExportEconomicCalendar.mq5"
+    mq5_text = mq5_path.read_text(encoding="utf-8")
+    assert "ACCOUNT_COMPANY" in mq5_text
+    assert "OANDA Global Markets Limited" in mq5_text
+    assert "ACCOUNT_CURRENCY" in mq5_text
+    assert "DST_FOLD_AMBIGUOUS" in mq5_text
+    assert "DST_SPRING_FORWARD_GAP" in mq5_text
+    assert "dst_status" in mq5_text
+    assert "dst_gap_errors" in mq5_text

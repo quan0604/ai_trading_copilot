@@ -21,25 +21,28 @@ from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
 from r1_mt5_data_export import (
+    DATASET_ID,
+    EXPECTED_COMPANY,
     EXPECTED_CURRENCY,
+    EXPECTED_SERVER,
     EXPECTED_SYMBOL,
     EXPECTED_SYMBOL_SPEC,
     TIMESTAMP_BASIS,
+    TIMEZONE_AUTHORITY,
+    TZ_MAPPING_HASH,
     datetime_to_utc_ms,
     load_manifest,
     parse_utc_iso,
-    server_epoch_ms_to_utc_ms,
     sha256_file,
-    utc_ms_to_server_epoch_ms,
     validate_safe_relative_path,
 )
 
 UTC = dt.timezone.utc
 NY_TZ = ZoneInfo("America/New_York")
+LONDON_TZ = ZoneInfo("Europe/London")
 WARMUP_START_DATE = dt.date(2024, 7, 1)
 DEV_START = dt.datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
 DEV_END = dt.datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
-MIN_DEV_TRADING_DAYS = 245
 
 
 @dataclass
@@ -55,9 +58,13 @@ class ValidationReport:
     timestamp_errors: int = 0
     unverified_empty_partitions: int = 0
     missing_partitions: int = 0
+    extra_partitions: int = 0
     coverage_errors: list[str] = field(default_factory=list)
     warmup_d1_count: int = 0
     warmup_m15_count: int = 0
+    warmup_prev_close: float | None = None
+    warmup_atr_d1_seed: float | None = None
+    warmup_atr_m15_seed: float | None = None
     prev_close_ready: bool = False
     atr_d1_seed_ready: bool = False
     atr_m15_seed_ready: bool = False
@@ -73,6 +80,7 @@ class ValidationReport:
     calendar_high_impact_usd: int = 0
     cost_authority_ok: bool = False
     symbol_spec_ok: bool = False
+    session_authority_ok: bool = False
     m1_spread_ok: bool = True
     authority_errors: list[str] = field(default_factory=list)
     verdict: str = "DATA_PARTIAL"
@@ -96,7 +104,7 @@ def _iter_csv_rows(path: Path) -> Iterator[dict[str, str]]:
 
 
 def _row_timestamp_valid(row: dict[str, str], mode: str, utc_ms: int) -> bool:
-    """Verify raw_ts -> (utc_ts_ms, server_offset_h) and utc_iso consistency."""
+    """Verify Python MT5 UTC epoch row consistency: raw_ts == utc_ts_ms, offset_h == 0, utc_iso matches."""
     try:
         raw_ms = int(row["raw_ts_ms"]) if mode == "ticks" else int(row["raw_ts_s"]) * 1000
         offset_h = int(row["server_offset_h"])
@@ -111,15 +119,53 @@ def _row_timestamp_valid(row: dict[str, str], mode: str, utc_ms: int) -> bool:
     if parsed_iso_ms != utc_ms:
         return False
 
-    try:
-        cand_false = server_epoch_ms_to_utc_ms(raw_ms, is_dst_fold=False)
-        cand_true = server_epoch_ms_to_utc_ms(raw_ms, is_dst_fold=True)
-    except ValueError:
-        return False
+    return raw_ms == utc_ms and offset_h == 0
 
-    if (utc_ms, offset_h) not in (cand_false, cand_true):
-        return False
-    return utc_ms_to_server_epoch_ms(utc_ms) == raw_ms
+
+def london_open_utc_hour(day: dt.date) -> int:
+    """Return London Open UTC hour (7 in BST, 8 in GMT) for a given UTC date."""
+    noon_london = dt.datetime.combine(day, dt.time(12, 0), tzinfo=LONDON_TZ)
+    offset = noon_london.utcoffset()
+    return 7 if (offset is not None and offset.total_seconds() == 3600) else 8
+
+
+def _update_bar_ohlc(
+    bars: dict[Any, list[float]],
+    key: Any,
+    o: float,
+    h: float,
+    l: float,
+    c: float,
+) -> None:
+    if key not in bars:
+        bars[key] = [o, h, l, c]
+    else:
+        bar = bars[key]
+        if h > bar[1]:
+            bar[1] = h
+        if l < bar[2]:
+            bar[2] = l
+        bar[3] = c
+
+
+def _compute_wilder_atr_seed(bars: list[tuple[float, float, float, float]], period: int = 14) -> float | None:
+    """Compute Wilder ATR seed from chronological (O, H, L, C) bars; returns None if insufficient."""
+    if len(bars) < period + 1:
+        return None
+    trs: list[float] = []
+    for i in range(1, len(bars)):
+        _, h, l, _ = bars[i]
+        prev_c = bars[i - 1][3]
+        tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
+        if not math.isfinite(tr):
+            return None
+        trs.append(tr)
+    if len(trs) < period:
+        return None
+    atr = sum(trs[:period]) / period
+    for tr in trs[period:]:
+        atr = ((atr * (period - 1)) + tr) / period
+    return atr if (math.isfinite(atr) and atr > 0.0) else None
 
 
 def ny_trading_day_key(utc_ms: int) -> dt.date:
@@ -139,7 +185,7 @@ def _verify_calendar_authority(
     calendar_csv: Path,
     usd_cal_days: set[dt.date],
 ) -> tuple[bool, int, list[str]]:
-    """Verify Calendar Point-in-Time authority manifest and count verified no-event days."""
+    """Verify Calendar Point-in-Time authority manifest and explicit verified no-event dates."""
     if calendar_authority is None:
         return False, 0, []
     if not isinstance(calendar_authority, dict):
@@ -148,6 +194,13 @@ def _verify_calendar_authority(
     errs: list[str] = []
     if calendar_authority.get("point_in_time_verified") is not True:
         errs.append("Calendar authority point_in_time_verified is not True")
+
+    pit_method = calendar_authority.get("pit_method") or calendar_authority.get("evidence_ref")
+    if not isinstance(pit_method, str) or not pit_method.strip():
+        errs.append("Calendar authority missing pit_method or evidence_ref (Boolean-only authority rejected)")
+
+    if calendar_authority.get("retroactive_revision_detected") is True:
+        errs.append("Calendar authority flagged retroactive_revision_detected=True")
 
     source = calendar_authority.get("source")
     if not isinstance(source, str) or not source.strip():
@@ -158,7 +211,9 @@ def _verify_calendar_authority(
         errs.append("Calendar authority missing non-empty known_at_utc")
     else:
         try:
-            parse_utc_iso(known_at)
+            known_dt = parse_utc_iso(known_at)
+            if known_dt >= DEV_END:
+                errs.append(f"Calendar authority retrospective known_at_utc={known_at!r} >= DEV_END")
         except ValueError:
             errs.append(f"Calendar authority invalid known_at_utc: {known_at!r}")
 
@@ -167,16 +222,49 @@ def _verify_calendar_authority(
     if not isinstance(expected_sha, str) or expected_sha != actual_sha:
         errs.append(f"Calendar SHA-256 mismatch: {expected_sha!r} != {actual_sha!r}")
 
-    raw_no_event = calendar_authority.get("verified_no_event_days", [])
-    if isinstance(raw_no_event, (list, tuple, set)):
-        usd_day_strs = {d.isoformat() for d in usd_cal_days}
-        verified_no_event_days = len({str(d) for d in raw_no_event} - usd_day_strs)
-    elif isinstance(raw_no_event, int) and not isinstance(raw_no_event, bool):
-        verified_no_event_days = max(0, raw_no_event)
-    else:
+    raw_no_event = calendar_authority.get("verified_no_event_days")
+    if not isinstance(raw_no_event, (list, tuple, set)):
+        errs.append("Calendar authority verified_no_event_days must be an explicit list of YYYY-MM-DD dates (bare count rejected)")
         verified_no_event_days = 0
+    else:
+        valid_no_event_dates: set[str] = set()
+        for item in raw_no_event:
+            try:
+                d_val = dt.date.fromisoformat(str(item))
+            except ValueError:
+                errs.append(f"Calendar authority invalid verified_no_event_days date: {item!r}")
+                continue
+            if not (DEV_START.date() <= d_val < DEV_END.date()):
+                errs.append(f"Calendar authority verified_no_event_days date outside 2025: {item!r}")
+                continue
+            valid_no_event_dates.add(d_val.isoformat())
+        usd_day_strs = {d.isoformat() for d in usd_cal_days}
+        verified_no_event_days = len(valid_no_event_dates - usd_day_strs)
 
     return len(errs) == 0, verified_no_event_days, errs
+
+
+def _verify_effective_period_and_provenance(auth: dict[str, Any], name: str) -> list[str]:
+    errs: list[str] = []
+    source = auth.get("source") or auth.get("provenance")
+    if not isinstance(source, str) or not source.strip():
+        errs.append(f"{name} missing non-empty source/provenance")
+    sha = auth.get("sha256") or auth.get("evidence_sha256")
+    if not isinstance(sha, str) or len(sha.strip()) != 64:
+        errs.append(f"{name} missing valid 64-char sha256")
+    eff_from = auth.get("effective_from_utc")
+    eff_to = auth.get("effective_to_utc")
+    if not isinstance(eff_from, str) or not isinstance(eff_to, str):
+        errs.append(f"{name} missing effective_from_utc / effective_to_utc")
+    else:
+        try:
+            f_dt = parse_utc_iso(eff_from)
+            t_dt = parse_utc_iso(eff_to)
+            if f_dt > DEV_START or t_dt < DEV_END:
+                errs.append(f"{name} effective period [{eff_from}, {eff_to}) does not cover DEV 2025")
+        except ValueError:
+            errs.append(f"{name} invalid effective_from_utc / effective_to_utc")
+    return errs
 
 
 def _verify_symbol_spec_authority(symbol_spec_authority: Any) -> tuple[bool, list[str]]:
@@ -187,6 +275,7 @@ def _verify_symbol_spec_authority(symbol_spec_authority: Any) -> tuple[bool, lis
         return False, ["Invalid symbol_spec_authority: expected JSON object"]
 
     errs: list[str] = []
+    errs.extend(_verify_effective_period_and_provenance(symbol_spec_authority, "symbol_spec_authority"))
     if symbol_spec_authority.get("period") != "2025":
         errs.append(f"symbol_spec_authority period={symbol_spec_authority.get('period')!r} != '2025'")
     if symbol_spec_authority.get("symbol") != EXPECTED_SYMBOL:
@@ -220,8 +309,15 @@ def _verify_cost_authority(cost_authority: Any, mode: str) -> tuple[bool, bool, 
         return False, mode != "m1", ["Invalid cost_authority: expected JSON object"]
 
     errs: list[str] = []
+    errs.extend(_verify_effective_period_and_provenance(cost_authority, "cost_authority"))
     if cost_authority.get("period") != "2025":
         errs.append(f"cost_authority period={cost_authority.get('period')!r} != '2025'")
+
+    for cost_field in ("commission_usd", "fee_usd", "swap_long", "swap_short"):
+        val = cost_authority.get(cost_field)
+        parsed = _parse_finite_float(val) if not isinstance(val, bool) else None
+        if parsed is None:
+            errs.append(f"cost_authority missing finite numeric {cost_field}")
 
     verified_all = (
         cost_authority.get("verified") is True
@@ -238,6 +334,13 @@ def _verify_cost_authority(cost_authority: Any, mode: str) -> tuple[bool, bool, 
 
     m1_spread_ok = True
     if mode == "m1":
+        if cost_authority.get("m1_fallback_authorized") is not True:
+            m1_spread_ok = False
+            errs.append("cost_authority missing m1_fallback_authorized=True (DO authorization required)")
+        auth_ref = cost_authority.get("m1_authorization_ref")
+        if not isinstance(auth_ref, str) or not auth_ref.strip():
+            m1_spread_ok = False
+            errs.append("cost_authority missing m1_authorization_ref")
         samples = cost_authority.get("hourly_spread_samples")
         if not isinstance(samples, dict):
             m1_spread_ok = False
@@ -251,6 +354,33 @@ def _verify_cost_authority(cost_authority: Any, mode: str) -> tuple[bool, bool, 
                     break
 
     return len(errs) == 0 and m1_spread_ok, m1_spread_ok, errs
+
+
+def _verify_session_authority(session_authority: Any) -> tuple[bool, list[str]]:
+    """Verify session authority manifest (source, hash, verified_holidays)."""
+    if session_authority is None:
+        return False, ["Missing session_authority"]
+    if not isinstance(session_authority, dict):
+        return False, ["Invalid session_authority: expected JSON object"]
+
+    errs: list[str] = []
+    source = session_authority.get("source")
+    if not isinstance(source, str) or not source.strip():
+        errs.append("session_authority missing non-empty source")
+    sha = session_authority.get("sha256") or session_authority.get("evidence_sha256")
+    if not isinstance(sha, str) or len(sha.strip()) != 64:
+        errs.append("session_authority missing valid 64-char sha256")
+    holidays = session_authority.get("verified_holidays")
+    if not isinstance(holidays, list):
+        errs.append("session_authority missing verified_holidays list")
+    else:
+        for h in holidays:
+            try:
+                dt.date.fromisoformat(str(h))
+            except ValueError:
+                errs.append(f"session_authority invalid holiday date: {h!r}")
+                break
+    return len(errs) == 0, errs
 
 
 def validate_dataset(
@@ -274,22 +404,40 @@ def validate_dataset(
 
     manifest = load_manifest(manifest_path)
     metadata = manifest.get("metadata")
-    if isinstance(metadata, dict) and metadata:
-        if metadata.get("timestamp_basis") != TIMESTAMP_BASIS:
-            report.manifest_ok = False
-            report.manifest_errors.append(
-                f"Invalid or missing timestamp_basis in manifest metadata: "
-                f"{metadata.get('timestamp_basis')!r} != {TIMESTAMP_BASIS!r}"
-            )
+    if not isinstance(metadata, dict) or not metadata:
+        report.manifest_ok = False
+        report.manifest_errors.append("Missing or empty manifest metadata")
+    else:
+        meta_spec = metadata.get("symbol_spec") or {}
+        identity_checks = (
+            ("dataset_id", metadata.get("dataset_id"), DATASET_ID),
+            ("mode", metadata.get("mode"), mode),
+            ("timestamp_basis", metadata.get("timestamp_basis"), TIMESTAMP_BASIS),
+            ("timezone_authority", metadata.get("timezone_authority"), TIMEZONE_AUTHORITY),
+            ("tz_mapping_hash", metadata.get("tz_mapping_hash"), TZ_MAPPING_HASH),
+            ("symbol", meta_spec.get("symbol"), EXPECTED_SYMBOL),
+            ("server", meta_spec.get("server"), EXPECTED_SERVER),
+            ("company", meta_spec.get("company"), EXPECTED_COMPANY),
+            ("currency", meta_spec.get("currency"), EXPECTED_CURRENCY),
+        )
+        for field_name, actual_val, expected_val in identity_checks:
+            if actual_val != expected_val:
+                report.manifest_ok = False
+                report.manifest_errors.append(
+                    f"Manifest metadata '{field_name}' mismatch: {actual_val!r} != {expected_val!r}"
+                )
     partitions = manifest.get("partitions", {})
 
     warmup_d1_hours: dict[dt.date, set[int]] = defaultdict(set)
     warmup_d1_m15: dict[dt.date, set[int]] = defaultdict(set)
+    warmup_d1_ohlc: dict[dt.date, list[float]] = {}
+    warmup_m15_ohlc: dict[int, list[float]] = {}
     warmup_m15_buckets: set[int] = set()
     dev_months: set[str] = set()
     dev_days: set[dt.date] = set()
     dev_hours: dict[int, set[dt.date]] = defaultdict(set)
-    h1_m5_buckets: dict[dt.date, set[int]] = defaultdict(set)
+    h1_asian_m5_buckets: dict[dt.date, set[int]] = defaultdict(set)
+    h1_exec_m5_buckets: dict[dt.date, set[int]] = defaultdict(set)
     h2_m15_buckets: dict[dt.date, set[int]] = defaultdict(set)
     exit_20z_days: set[dt.date] = set()
 
@@ -298,6 +446,10 @@ def validate_dataset(
 
     prev_utc_ms: int | None = None
     prev_seq: int | None = None
+    prev_part_end_ms: int | None = None
+    sess_ok, sess_errs = _verify_session_authority(session_authority)
+    report.session_authority_ok = sess_ok
+    report.authority_errors.extend(sess_errs)
     verified_holidays = set((session_authority or {}).get("verified_holidays", []))
     early_close_days = set(
         (session_authority or {}).get("early_close_days", [])
@@ -319,6 +471,43 @@ def validate_dataset(
 
     for part_id in sorted(partitions.keys()):
         rec = partitions[part_id]
+        try:
+            part_date = dt.date.fromisoformat(part_id)
+        except ValueError:
+            report.extra_partitions += 1
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Extra/invalid partition id: {part_id!r}")
+            continue
+        if part_date < WARMUP_START_DATE or part_date >= end_date:
+            report.extra_partitions += 1
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Extra partition {part_id} outside [2024-07-01, 2026-01-01)")
+        if rec.get("mode") != mode:
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} mode={rec.get('mode')!r} != {mode!r}")
+
+        expected_p_start = dt.datetime.combine(part_date, dt.time(0, 0), tzinfo=UTC)
+        expected_p_end = dt.datetime.combine(part_date + dt.timedelta(days=1), dt.time(0, 0), tzinfo=UTC)
+        try:
+            p_start_ms = datetime_to_utc_ms(parse_utc_iso(rec["start_utc"]))
+            p_end_ms = datetime_to_utc_ms(parse_utc_iso(rec["end_utc"]))
+        except (KeyError, ValueError, TypeError):
+            report.manifest_ok = False
+            report.manifest_errors.append(f"Partition {part_id} missing or invalid start_utc/end_utc")
+            continue
+        if p_start_ms != datetime_to_utc_ms(expected_p_start) or p_end_ms != datetime_to_utc_ms(expected_p_end):
+            report.manifest_ok = False
+            report.manifest_errors.append(
+                f"Partition {part_id} bounds mismatch: [{rec.get('start_utc')}, {rec.get('end_utc')}) "
+                f"!= [{expected_p_start.isoformat().replace('+00:00', 'Z')}, {expected_p_end.isoformat().replace('+00:00', 'Z')})"
+            )
+        if prev_part_end_ms is not None and p_start_ms < prev_part_end_ms:
+            report.manifest_ok = False
+            report.manifest_errors.append(
+                f"Partition {part_id} overlap: start_ms={p_start_ms} < prev_end_ms={prev_part_end_ms}"
+            )
+        prev_part_end_ms = max(prev_part_end_ms or p_end_ms, p_end_ms)
+
         status = rec.get("status")
         if status == "FAILED":
             report.manifest_ok = False
@@ -371,8 +560,6 @@ def validate_dataset(
             report.manifest_errors.append(f"Partition {part_id} SHA-256 mismatch")
             continue
 
-        p_start_ms = int(parse_utc_iso(rec["start_utc"]).timestamp() * 1000)
-        p_end_ms = int(parse_utc_iso(rec["end_utc"]).timestamp() * 1000)
         prev_seq = None
         part_rows = 0
 
@@ -401,6 +588,7 @@ def validate_dataset(
             prev_utc_ms = utc_ms
             prev_seq = seq_idx
 
+            row_ohlc: tuple[float, float, float, float] | None = None
             if mode == "ticks":
                 bid = _parse_finite_float(row.get("bid"))
                 ask = _parse_finite_float(row.get("ask"))
@@ -408,6 +596,8 @@ def validate_dataset(
                     report.invalid_quotes += 1
                 elif ask < bid:
                     report.negative_spreads += 1
+                else:
+                    row_ohlc = (bid, bid, bid, bid)
             else:
                 o = _parse_finite_float(row.get("open"))
                 h = _parse_finite_float(row.get("high"))
@@ -423,6 +613,8 @@ def validate_dataset(
                     or l > min(o, c, h)
                 ):
                     report.invalid_quotes += 1
+                else:
+                    row_ohlc = (o, h, l, c)
 
             if utc_ms < dev_start_ms:
                 d1_day = ny_trading_day_key(utc_ms)
@@ -430,14 +622,20 @@ def validate_dataset(
                 m15_bucket = utc_ms // 900_000
                 warmup_d1_m15[d1_day].add(m15_bucket)
                 warmup_m15_buckets.add(m15_bucket)
+                if row_ohlc is not None:
+                    _update_bar_ohlc(warmup_d1_ohlc, d1_day, *row_ohlc)
+                    _update_bar_ohlc(warmup_m15_ohlc, m15_bucket, *row_ohlc)
             elif dev_start_ms <= utc_ms < dev_end_ms:
                 u_dt = dt.datetime.fromtimestamp(utc_ms / 1000.0, tz=UTC)
                 u_date = u_dt.date()
                 dev_months.add(u_dt.strftime("%Y-%m"))
                 dev_days.add(u_date)
                 dev_hours[u_dt.hour].add(u_date)
-                if 0 <= u_dt.hour < 8:
-                    h1_m5_buckets[u_date].add(utc_ms // 300_000)
+                lo_h = london_open_utc_hour(u_date)
+                if 0 <= u_dt.hour < lo_h:
+                    h1_asian_m5_buckets[u_date].add(utc_ms // 300_000)
+                if lo_h <= u_dt.hour < lo_h + 3:
+                    h1_exec_m5_buckets[u_date].add(utc_ms // 300_000)
                 if 7 <= u_dt.hour < 17:
                     h2_m15_buckets[u_date].add(utc_ms // 900_000)
                 if u_dt.hour == 20:
@@ -449,53 +647,81 @@ def validate_dataset(
                 f"Partition {part_id} row_count mismatch: manifest={rec.get('row_count')} actual={part_rows}"
             )
 
-    # Require >= 101 complete D1 days (100 completed bars + 1 prior close) and >= 201 M15 bars.
-    complete_d1_days = {
+    # Require >= 101 complete D1 days (100 completed bars + 1 prior close) and >= 201 M15 bars,
+    # with real computable prevClose, ATR(D1,14) seed, and ATR(M15,14) seed.
+    complete_d1_days = sorted(
         d1_day
         for d1_day in warmup_d1_hours
-        if len(warmup_d1_hours[d1_day]) >= 12 or len(warmup_d1_m15[d1_day]) >= 48
-    }
+        if (len(warmup_d1_hours[d1_day]) >= 12 or len(warmup_d1_m15[d1_day]) >= 48)
+        and d1_day in warmup_d1_ohlc
+    )
+    complete_d1_bars = [tuple(warmup_d1_ohlc[d]) for d in complete_d1_days]  # type: ignore[misc]
+    ordered_m15_bars = [tuple(warmup_m15_ohlc[b]) for b in sorted(warmup_m15_ohlc)]  # type: ignore[misc]
+
     report.warmup_d1_count = max(0, len(complete_d1_days) - 1) if complete_d1_days else 0
-    report.prev_close_ready = len(complete_d1_days) >= 2
-    report.atr_d1_seed_ready = report.warmup_d1_count >= 100
+    report.warmup_prev_close = complete_d1_bars[-1][3] if complete_d1_bars else None
+    report.prev_close_ready = (
+        len(complete_d1_bars) >= 2
+        and report.warmup_prev_close is not None
+        and math.isfinite(report.warmup_prev_close)
+        and report.warmup_prev_close > 0.0
+    )
+    report.warmup_atr_d1_seed = (
+        _compute_wilder_atr_seed(complete_d1_bars, 14) if report.warmup_d1_count >= 100 else None
+    )
+    report.atr_d1_seed_ready = (
+        report.warmup_d1_count >= 100
+        and report.warmup_atr_d1_seed is not None
+        and report.warmup_atr_d1_seed > 0.0
+    )
     report.warmup_m15_count = max(0, len(warmup_m15_buckets) - 1) if warmup_m15_buckets else 0
-    report.atr_m15_seed_ready = report.warmup_m15_count >= 200
+    report.warmup_atr_m15_seed = (
+        _compute_wilder_atr_seed(ordered_m15_bars, 14) if report.warmup_m15_count >= 200 else None
+    )
+    report.atr_m15_seed_ready = (
+        report.warmup_m15_count >= 200
+        and report.warmup_atr_m15_seed is not None
+        and report.warmup_atr_m15_seed > 0.0
+    )
     report.warmup_ok = report.prev_close_ready and report.atr_d1_seed_ready and report.atr_m15_seed_ready
 
     report.dev_months_covered = len(dev_months)
     report.dev_trading_days = len(dev_days)
     report.dev_hours_covered = {h: len(days) for h, days in sorted(dev_hours.items())}
-    report.h1_window_days = len(h1_m5_buckets)
+    report.h1_window_days = len(h1_asian_m5_buckets)
     report.h2_window_days = len(h2_m15_buckets)
     report.exit_20z_days = len(exit_20z_days)
 
-    if report.dev_trading_days < MIN_DEV_TRADING_DAYS:
-        report.coverage_errors.append(
-            f"dev_trading_days={report.dev_trading_days} < {MIN_DEV_TRADING_DAYS}"
-        )
-    if report.h1_window_days < MIN_DEV_TRADING_DAYS:
-        report.coverage_errors.append(
-            f"h1_window_days={report.h1_window_days} < {MIN_DEV_TRADING_DAYS}"
-        )
-    if report.h2_window_days < MIN_DEV_TRADING_DAYS:
-        report.coverage_errors.append(
-            f"h2_window_days={report.h2_window_days} < {MIN_DEV_TRADING_DAYS}"
-        )
-    if report.exit_20z_days < MIN_DEV_TRADING_DAYS:
-        report.coverage_errors.append(
-            f"exit_20z_days={report.exit_20z_days} < {MIN_DEV_TRADING_DAYS}"
-        )
-
-    for u_date in sorted(dev_days):
-        if u_date.weekday() >= 5:
-            continue
-        day_iso = u_date.isoformat()
-        if len(h1_m5_buckets.get(u_date, ())) < 1:
-            report.coverage_errors.append(f"{day_iso}: missing H1 Asian (00:00-07:59Z) coverage")
-        if len(h2_m15_buckets.get(u_date, ())) < 1:
-            report.coverage_errors.append(f"{day_iso}: missing H2 (07:00-16:45Z) coverage")
-        if u_date not in exit_20z_days and day_iso not in early_close_days:
-            report.coverage_errors.append(f"{day_iso}: missing 20:00Z exit coverage")
+    # Check every expected trading weekday in DEV 2025 (excluding verified holidays) for full closed-bar windows.
+    d_cur = DEV_START.date()
+    d_end = DEV_END.date()
+    while d_cur < d_end:
+        if d_cur.weekday() < 5:
+            day_iso = d_cur.isoformat()
+            if day_iso not in verified_holidays:
+                if d_cur not in dev_days:
+                    report.coverage_errors.append(f"{day_iso}: missing expected trading session")
+                else:
+                    lo_h = london_open_utc_hour(d_cur)
+                    exp_h1_asian = lo_h * 12  # 84 (07Z) or 96 (08Z) closed M5 bars
+                    got_h1_asian = len(h1_asian_m5_buckets.get(d_cur, ()))
+                    if got_h1_asian < exp_h1_asian:
+                        report.coverage_errors.append(
+                            f"{day_iso}: incomplete H1 Asian M5 bars ({got_h1_asian} < {exp_h1_asian})"
+                        )
+                    got_h1_exec = len(h1_exec_m5_buckets.get(d_cur, ()))
+                    if got_h1_exec < 36:
+                        report.coverage_errors.append(
+                            f"{day_iso}: incomplete H1 execution M5 bars ({got_h1_exec} < 36)"
+                        )
+                    got_h2 = len(h2_m15_buckets.get(d_cur, ()))
+                    if got_h2 < 40 and day_iso not in early_close_days:
+                        report.coverage_errors.append(
+                            f"{day_iso}: incomplete H2 M15 bars ({got_h2} < 40)"
+                        )
+                    if d_cur not in exit_20z_days and day_iso not in early_close_days:
+                        report.coverage_errors.append(f"{day_iso}: missing 20:00Z exit coverage")
+        d_cur += dt.timedelta(days=1)
 
     if calendar_csv and calendar_csv.exists():
         usd_cal_days: set[dt.date] = set()
@@ -513,6 +739,7 @@ def validate_dataset(
             report.calendar_status = "BLOCKED_DATA_AUTHORITY"
         else:
             reader = csv.DictReader(cal_text.splitlines())
+            row_pit_errors: list[str] = []
             for row in reader:
                 utc_iso = row.get("utc_iso") or row.get("scheduled_utc")
                 if not utc_iso:
@@ -520,15 +747,27 @@ def validate_dataset(
                 c_dt = parse_utc_iso(utc_iso)
                 if DEV_START <= c_dt < DEV_END:
                     if row.get("currency", "").upper() == "USD":
+                        row_known_at = row.get("known_at_utc")
+                        if row_known_at:
+                            try:
+                                if parse_utc_iso(row_known_at) > c_dt:
+                                    row_pit_errors.append(
+                                        f"Retrospective calendar row known_at_utc={row_known_at} > {utc_iso}"
+                                    )
+                            except ValueError:
+                                row_pit_errors.append(f"Invalid calendar row known_at_utc={row_known_at!r}")
                         usd_cal_days.add(c_dt.date())
                         if row.get("importance", "").upper() in ("HIGH", "CALENDAR_IMPORTANCE_HIGH", "3"):
                             high_usd += 1
             auth_ok, verified_no_event_days, auth_errors = _verify_calendar_authority(
                 calendar_authority, calendar_csv, usd_cal_days
             )
+            if row_pit_errors:
+                auth_ok = False
+                auth_errors.extend(row_pit_errors)
             if auth_errors:
                 report.manifest_errors.extend(auth_errors)
-            report.calendar_days_covered = len(usd_cal_days) + verified_no_event_days
+            report.calendar_days_covered = len(usd_cal_days) + (verified_no_event_days if auth_ok else 0)
             report.calendar_high_impact_usd = high_usd
             if auth_ok and report.calendar_days_covered >= 250 and report.calendar_high_impact_usd > 0:
                 report.calendar_status = "VERIFIED"
@@ -548,6 +787,7 @@ def validate_dataset(
         report.manifest_ok
         and report.unverified_empty_partitions == 0
         and report.missing_partitions == 0
+        and report.extra_partitions == 0
         and len(report.coverage_errors) == 0
         and report.total_rows > 0
         and report.invalid_quotes == 0
@@ -562,6 +802,7 @@ def validate_dataset(
         and report.calendar_status == "VERIFIED"
         and report.cost_authority_ok
         and report.symbol_spec_ok
+        and report.session_authority_ok
         and (mode != "m1" or report.m1_spread_ok)
     )
     if data_ready:
@@ -579,6 +820,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--mode", choices=("ticks", "m1"), default="ticks")
     p.add_argument("--calendar-csv", default=None)
     p.add_argument("--calendar-authority-json", default=None)
+    p.add_argument("--session-authority-json", default=None)
     p.add_argument("--cost-authority-json", default=None)
     p.add_argument("--symbol-spec-authority-json", default=None)
     p.add_argument("--out-json", default=None)
@@ -587,6 +829,10 @@ def main(argv: list[str] | None = None) -> int:
     cal_auth: dict[str, Any] | None = None
     if args.calendar_authority_json:
         cal_auth = json.loads(Path(args.calendar_authority_json).read_text(encoding="utf-8"))
+
+    sess_auth: dict[str, Any] | None = None
+    if args.session_authority_json:
+        sess_auth = json.loads(Path(args.session_authority_json).read_text(encoding="utf-8"))
 
     cost_auth: dict[str, Any] | None = None
     if args.cost_authority_json:
@@ -601,6 +847,7 @@ def main(argv: list[str] | None = None) -> int:
         args.mode,
         calendar_csv=Path(args.calendar_csv) if args.calendar_csv else None,
         calendar_authority=cal_auth,
+        session_authority=sess_auth,
         cost_authority=cost_auth,
         symbol_spec_authority=spec_auth,
     )

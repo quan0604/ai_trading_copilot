@@ -36,7 +36,13 @@ EXPECTED_SYMBOL_SPEC: dict[str, int | float] = {
     "stops_level": 35,
     "calc_mode": 0,
 }
-TIMESTAMP_BASIS = "MT5_SERVER_EPOCH_GD0_TZ_NY_CLOSE"
+TIMESTAMP_BASIS = "PYTHON_MT5_UTC_EPOCH"
+MQL5_SERVER_TIMESTAMP_BASIS = "MT5_SERVER_EPOCH_GD0_TZ_NY_CLOSE"
+DATASET_ID = "R1-DEV-XAUUSD-SML-2025"
+TIMEZONE_AUTHORITY = "GD0_TZ_NY_CLOSE"
+TZ_MAPPING_HASH = hashlib.sha256(
+    b"GD0_TZ_NY_CLOSE|PYTHON_MT5_UTC_EPOCH|US_DST_2ND_SUN_MAR_07Z_1ST_SUN_NOV_06Z"
+).hexdigest()
 DEFAULT_MIN_FREE_BYTES = 1_073_741_824  # 1 GiB
 
 
@@ -228,11 +234,16 @@ def verify_demo_environment(
     if currency != EXPECTED_CURRENCY:
         raise DemoGuardError(f"Unexpected account currency '{currency}', expected '{EXPECTED_CURRENCY}'.")
 
+    if expected_symbol != EXPECTED_SYMBOL:
+        raise DemoGuardError(f"Refusing symbol '{expected_symbol}', locked to '{EXPECTED_SYMBOL}'.")
     if not client.symbol_select(expected_symbol, True):
         raise DemoGuardError(f"Failed to select symbol '{expected_symbol}': {client.last_error()}")
     sym = client.symbol_info(expected_symbol)
     if sym is None:
         raise DemoGuardError(f"symbol_info('{expected_symbol}') returned None: {client.last_error()}")
+    actual_sym = getattr(sym, "name", expected_symbol)
+    if actual_sym != EXPECTED_SYMBOL:
+        raise DemoGuardError(f"Unexpected symbol name '{actual_sym}', locked to '{EXPECTED_SYMBOL}'.")
 
     spec_attr_map = (
         ("digits", "digits", False),
@@ -429,16 +440,14 @@ def export_partition(
 
     check_disk_space(out_dir, min_free_bytes=min_free_bytes)
 
-    # Convert UTC bounds to server-epoch UTC-tagged datetimes expected by MT5 copy_*_range.
-    start_srv_ms = utc_ms_to_server_epoch_ms(int(chunk_start.timestamp() * 1000))
-    end_srv_ms = utc_ms_to_server_epoch_ms(int(chunk_end.timestamp() * 1000))
-    srv_from = dt.datetime.fromtimestamp(start_srv_ms / 1000.0, tz=UTC)
-    srv_to = dt.datetime.fromtimestamp(end_srv_ms / 1000.0, tz=UTC)
+    # Python MetaTrader5 copy_*_range accepts timezone-aware UTC datetimes directly (no server offset shift).
+    utc_from = chunk_start.astimezone(UTC)
+    utc_to = chunk_end.astimezone(UTC)
 
     # COPY_TICKS_ALL = -1 in MetaTrader5; TIMEFRAME_M1 = 1
     if mode == "ticks":
         raw_rows, err = _fetch_with_retry(
-            lambda: client.copy_ticks_range(symbol, srv_from, srv_to, -1),
+            lambda: client.copy_ticks_range(symbol, utc_from, utc_to, -1),
             client.last_error,
             max_retries=max_retries,
             backoff_sec=backoff_sec,
@@ -446,7 +455,7 @@ def export_partition(
         )
     else:
         raw_rows, err = _fetch_with_retry(
-            lambda: client.copy_rates_range(symbol, 1, srv_from, srv_to),
+            lambda: client.copy_rates_range(symbol, 1, utc_from, utc_to),
             client.last_error,
             max_retries=max_retries,
             backoff_sec=backoff_sec,
@@ -479,15 +488,13 @@ def export_partition(
         raise PartitionOverwriteError(f"Refusing to overwrite existing raw file: {file_path}")
 
     tmp_path = file_path.with_suffix(file_path.suffix + ".tmp")
-    start_ms = int(chunk_start.timestamp() * 1000)
-    end_ms = int(chunk_end.timestamp() * 1000)
+    start_ms = datetime_to_utc_ms(chunk_start)
+    end_ms = datetime_to_utc_ms(chunk_end)
 
     row_count = 0
     fetched_count = 0
     filtered_out_count = 0
     filter_reasons: dict[str, int] = {}
-    prev_utc_ms: int | None = None
-    in_fold = False
 
     opener: Callable[..., Any] = (
         (lambda p: gzip.open(p, "wt", encoding="utf-8", newline=""))
@@ -541,12 +548,9 @@ def export_partition(
                 raw_s = int(_extract_field(r, "time", 0, 0))
                 raw_ms = raw_s * 1000
 
-            utc_ms, offset_h = server_epoch_ms_to_utc_ms(raw_ms, is_dst_fold=in_fold)
-            if prev_utc_ms is not None and utc_ms < prev_utc_ms and not in_fold:
-                # Crossed November DST fallback fold; switch to UTC+2.
-                utc_ms, offset_h = server_epoch_ms_to_utc_ms(raw_ms, is_dst_fold=True)
-                in_fold = True
-            prev_utc_ms = utc_ms
+            # Python MetaTrader5 returns true UTC epoch timestamps; do not shift by server offset.
+            utc_ms = raw_ms
+            offset_h = 0
 
             # Enforce half-open [start_ms, end_ms) boundary strictly.
             if utc_ms < start_ms or utc_ms >= end_ms:
@@ -678,6 +682,7 @@ def run_export(
     min_free_bytes: int = DEFAULT_MIN_FREE_BYTES,
     compress: bool = True,
     verified_holidays: set[str] | None = None,
+    authority_refs: dict[str, Any] | None = None,
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
     """Run full chunked export with Demo verification, resume, and manifest persistence."""
@@ -691,17 +696,21 @@ def run_export(
         req_start_iso = start_utc.isoformat().replace("+00:00", "Z")
         req_end_iso = end_utc.isoformat().replace("+00:00", "Z")
         new_meta = {
+            "dataset_id": DATASET_ID,
             "symbol_spec": spec,
             "mode": mode,
             "requested_start_utc": req_start_iso,
             "requested_end_utc": req_end_iso,
-            "timezone_authority": "GD0_TZ_NY_CLOSE",
+            "timezone_authority": TIMEZONE_AUTHORITY,
             "timestamp_basis": TIMESTAMP_BASIS,
+            "tz_mapping_hash": TZ_MAPPING_HASH,
+            "authority_refs": authority_refs or {},
         }
         existing_meta = manifest.get("metadata")
         if existing_meta:
             existing_spec = existing_meta.get("symbol_spec") or {}
             checks = (
+                ("dataset_id", existing_meta.get("dataset_id"), new_meta["dataset_id"]),
                 ("mode", existing_meta.get("mode"), mode),
                 ("symbol", existing_spec.get("symbol"), spec.get("symbol")),
                 ("server", existing_spec.get("server"), spec.get("server")),
@@ -709,6 +718,8 @@ def run_export(
                 ("currency", existing_spec.get("currency"), spec.get("currency")),
                 ("timezone_authority", existing_meta.get("timezone_authority"), new_meta["timezone_authority"]),
                 ("timestamp_basis", existing_meta.get("timestamp_basis"), new_meta["timestamp_basis"]),
+                ("tz_mapping_hash", existing_meta.get("tz_mapping_hash"), new_meta["tz_mapping_hash"]),
+                ("authority_refs", existing_meta.get("authority_refs"), new_meta["authority_refs"]),
                 ("requested_start_utc", existing_meta.get("requested_start_utc"), req_start_iso),
                 ("requested_end_utc", existing_meta.get("requested_end_utc"), req_end_iso),
                 ("symbol_spec", existing_spec, spec),
@@ -798,10 +809,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     parts = manifest.get("partitions", {})
     verified = sum(1 for p in parts.values() if p.get("status") == "VERIFIED")
-    empty = sum(1 for p in parts.values() if p.get("status") == "EMPTY_HOLIDAY")
+    empty_holiday = sum(1 for p in parts.values() if p.get("status") == "EMPTY_HOLIDAY")
+    empty_unverified = sum(1 for p in parts.values() if p.get("status") == "EMPTY_UNVERIFIED")
     failed = sum(1 for p in parts.values() if p.get("status") == "FAILED")
-    logger.info("Export summary: total=%d verified=%d empty=%d failed=%d", len(parts), verified, empty, failed)
-    return 0 if failed == 0 else 2
+    logger.info(
+        "Export summary: total=%d verified=%d empty_holiday=%d empty_unverified=%d failed=%d",
+        len(parts),
+        verified,
+        empty_holiday,
+        empty_unverified,
+        failed,
+    )
+    return 0 if (failed == 0 and empty_unverified == 0) else 2
 
 
 if __name__ == "__main__":

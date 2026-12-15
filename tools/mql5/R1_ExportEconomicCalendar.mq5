@@ -44,12 +44,42 @@ bool IsUsDstUtc(const datetime utc_ts)
    return (dt.hour < 6);
 }
 
-datetime ServerToUtc(const datetime srv_ts)
+bool ServerToUtcWithStatus(const datetime srv_ts, const bool in_fold, datetime &utc_ts, string &dst_status)
 {
    datetime cand3 = srv_ts - 3 * 3600;
    datetime cand2 = srv_ts - 2 * 3600;
-   if(IsUsDstUtc(cand3)) return cand3;
-   return cand2;
+   bool valid3 = IsUsDstUtc(cand3);
+   bool valid2 = !IsUsDstUtc(cand2);
+
+   if(valid3 && !valid2)
+   {
+      utc_ts = cand3;
+      dst_status = "OK";
+      return true;
+   }
+   if(valid2 && !valid3)
+   {
+      utc_ts = cand2;
+      dst_status = "OK";
+      return true;
+   }
+   if(valid3 && valid2)
+   {
+      if(in_fold)
+      {
+         utc_ts = cand2;
+         dst_status = "DST_FOLD_SECOND_PASS";
+      }
+      else
+      {
+         utc_ts = cand3;
+         dst_status = "DST_FOLD_AMBIGUOUS";
+      }
+      return true;
+   }
+   utc_ts = cand2;
+   dst_status = "DST_SPRING_FORWARD_GAP";
+   return false;
 }
 
 string ImportanceToString(const ENUM_CALENDAR_EVENT_IMPORTANCE imp)
@@ -118,6 +148,18 @@ void OnStart()
       PrintFormat("ABORT: Unexpected server '%s', expected 'OANDA_Global-Demo-1'.", srv);
       return;
    }
+   string company = AccountInfoString(ACCOUNT_COMPANY);
+   if(company != "OANDA Global Markets Limited")
+   {
+      PrintFormat("ABORT: Unexpected company '%s', expected 'OANDA Global Markets Limited'.", company);
+      return;
+   }
+   string acct_ccy = AccountInfoString(ACCOUNT_CURRENCY);
+   if(acct_ccy != "USD")
+   {
+      PrintFormat("ABORT: Unexpected account currency '%s', expected 'USD'.", acct_ccy);
+      return;
+   }
 
    MqlCalendarValue values[];
    ResetLastError();
@@ -138,7 +180,7 @@ void OnStart()
    uint header_bytes = FileWrite(handle,
              "event_id", "occurrence_id", "event_name", "currency", "importance",
              "raw_ts_server", "raw_iso_server", "utc_ts", "utc_iso", "server_offset_h",
-             "time_mode", "provenance", "export_utc_iso");
+             "dst_status", "time_mode", "provenance", "export_utc_iso");
    if(header_bytes == 0)
    {
       PrintFormat("INCOMPLETE: FileWrite header failed for %s: err=%d", InpOutputFile, GetLastError());
@@ -153,6 +195,9 @@ void OnStart()
    int event_lookup_errors = 0;
    int country_lookup_errors = 0;
    int write_errors = 0;
+   int dst_gap_errors = 0;
+   datetime prev_utc_ts = 0;
+   bool in_fold = false;
 
    for(int i = 0; i < total; i++)
    {
@@ -175,7 +220,19 @@ void OnStart()
       }
 
       datetime srv_ts = values[i].time;
-      datetime utc_ts = ServerToUtc(srv_ts);
+      datetime utc_ts = 0;
+      string dst_status = "OK";
+      if(!ServerToUtcWithStatus(srv_ts, in_fold, utc_ts, dst_status))
+      {
+         dst_gap_errors++;
+         continue;
+      }
+      if(prev_utc_ts > 0 && utc_ts < prev_utc_ts && !in_fold)
+      {
+         in_fold = true;
+         ServerToUtcWithStatus(srv_ts, true, utc_ts, dst_status);
+      }
+      prev_utc_ts = utc_ts;
       int offset_h = ServerOffsetHours(srv_ts, utc_ts);
       uint bytes_written = FileWrite(handle,
                 (long)values[i].event_id,
@@ -188,6 +245,7 @@ void OnStart()
                 (long)utc_ts,
                 FormatIsoUtc(utc_ts),
                 offset_h,
+                dst_status,
                 TimeModeToString(ev.time_mode),
                 "MQL5_CalendarValueHistory_OANDA_Global-Demo-1",
                 export_iso);
@@ -200,10 +258,10 @@ void OnStart()
    }
 
    FileClose(handle);
-   int accounted = written + filtered_currency + event_lookup_errors + country_lookup_errors + write_errors;
-   PrintFormat("Calendar summary: total=%d written=%d filtered_currency=%d event_lookup_errors=%d country_lookup_errors=%d write_errors=%d accounted=%d",
-               total, written, filtered_currency, event_lookup_errors, country_lookup_errors, write_errors, accounted);
-   if(event_lookup_errors > 0 || country_lookup_errors > 0 || write_errors > 0 || accounted != total)
+   int accounted = written + filtered_currency + event_lookup_errors + country_lookup_errors + write_errors + dst_gap_errors;
+   PrintFormat("Calendar summary: total=%d written=%d filtered_currency=%d event_lookup_errors=%d country_lookup_errors=%d write_errors=%d dst_gap_errors=%d accounted=%d",
+               total, written, filtered_currency, event_lookup_errors, country_lookup_errors, write_errors, dst_gap_errors, accounted);
+   if(event_lookup_errors > 0 || country_lookup_errors > 0 || write_errors > 0 || dst_gap_errors > 0 || accounted != total)
    {
       PrintFormat("INCOMPLETE: calendar export had errors or count mismatch (total=%d accounted=%d)", total, accounted);
       FileDelete(InpOutputFile, FILE_COMMON);
