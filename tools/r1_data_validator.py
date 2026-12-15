@@ -19,7 +19,15 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
-from r1_mt5_data_export import load_manifest, parse_utc_iso, sha256_file
+from r1_mt5_data_export import (
+    TIMESTAMP_BASIS,
+    datetime_to_utc_ms,
+    load_manifest,
+    parse_utc_iso,
+    server_epoch_ms_to_utc_ms,
+    sha256_file,
+    utc_ms_to_server_epoch_ms,
+)
 
 UTC = dt.timezone.utc
 NY_TZ = ZoneInfo("America/New_York")
@@ -37,6 +45,7 @@ class ValidationReport:
     negative_spreads: int = 0
     non_monotonic_ts: int = 0
     duplicate_ts_rows: int = 0
+    timestamp_errors: int = 0
     warmup_d1_count: int = 0
     warmup_m15_count: int = 0
     warmup_ok: bool = False
@@ -58,6 +67,33 @@ def _iter_csv_rows(path: Path) -> Iterator[dict[str, str]]:
         reader = csv.DictReader(f)
         for row in reader:
             yield row
+
+
+def _row_timestamp_valid(row: dict[str, str], mode: str, utc_ms: int) -> bool:
+    """Verify raw_ts -> (utc_ts_ms, server_offset_h) and utc_iso consistency."""
+    try:
+        raw_ms = int(row["raw_ts_ms"]) if mode == "ticks" else int(row["raw_ts_s"]) * 1000
+        offset_h = int(row["server_offset_h"])
+        utc_iso_str = row["utc_iso"]
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    try:
+        parsed_iso_ms = datetime_to_utc_ms(parse_utc_iso(utc_iso_str))
+    except ValueError:
+        return False
+    if parsed_iso_ms != utc_ms:
+        return False
+
+    try:
+        cand_false = server_epoch_ms_to_utc_ms(raw_ms, is_dst_fold=False)
+        cand_true = server_epoch_ms_to_utc_ms(raw_ms, is_dst_fold=True)
+    except ValueError:
+        return False
+
+    if (utc_ms, offset_h) not in (cand_false, cand_true):
+        return False
+    return utc_ms_to_server_epoch_ms(utc_ms) == raw_ms
 
 
 def ny_trading_day_key(utc_ms: int) -> dt.date:
@@ -89,6 +125,14 @@ def validate_dataset(
         return report
 
     manifest = load_manifest(manifest_path)
+    metadata = manifest.get("metadata")
+    if isinstance(metadata, dict) and metadata:
+        if metadata.get("timestamp_basis") != TIMESTAMP_BASIS:
+            report.manifest_ok = False
+            report.manifest_errors.append(
+                f"Invalid or missing timestamp_basis in manifest metadata: "
+                f"{metadata.get('timestamp_basis')!r} != {TIMESTAMP_BASIS!r}"
+            )
     partitions = manifest.get("partitions", {})
 
     warmup_d1_days: set[dt.date] = set()
@@ -144,6 +188,9 @@ def validate_dataset(
             report.total_rows += 1
             utc_ms = int(row["utc_ts_ms"])
             seq_idx = int(row["seq_idx"])
+
+            if not _row_timestamp_valid(row, mode, utc_ms):
+                report.timestamp_errors += 1
 
             if utc_ms < p_start_ms or utc_ms >= p_end_ms:
                 report.manifest_ok = False
@@ -242,6 +289,7 @@ def validate_dataset(
         and report.total_rows > 0
         and report.invalid_quotes == 0
         and report.non_monotonic_ts == 0
+        and report.timestamp_errors == 0
         and report.warmup_ok
         and report.dev_months_covered == 12
         and report.calendar_status == "VERIFIED"

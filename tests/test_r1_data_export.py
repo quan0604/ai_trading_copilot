@@ -298,3 +298,112 @@ def test_validator_warmup_coverage_and_calendar_authority(tmp_path: Path):
     assert rep.calendar_status == "BLOCKED_DATA_AUTHORITY"
     assert rep.calendar_high_impact_usd == 1
     assert rep.verdict == "DATA_PARTIAL"
+
+
+def test_f08_spring_forward_gap_rejected_and_validator_detects_double_offset(tmp_path: Path):
+    assert exp.TIMESTAMP_BASIS == "MT5_SERVER_EPOCH_GD0_TZ_NY_CLOSE"
+
+    # 2025-03-09 09:30 server time is inside US spring-forward gap (09:00-09:59 server on 2nd Sun Mar)
+    gap_srv_ms = exp.datetime_to_utc_ms(dt.datetime(2025, 3, 9, 9, 30, tzinfo=UTC))
+    assert exp.is_spring_forward_gap_server_ms(gap_srv_ms) is True
+    with pytest.raises(ValueError, match="spring-forward"):
+        exp.server_epoch_ms_to_utc_ms(gap_srv_ms)
+
+    # Normal winter timestamp is not a gap
+    normal_srv_ms = exp.datetime_to_utc_ms(dt.datetime(2025, 1, 2, 12, 0, tzinfo=UTC))
+    assert exp.is_spring_forward_gap_server_ms(normal_srv_ms) is False
+
+    # Export valid partition and check timestamp_basis in manifest metadata
+    d0 = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
+    d1 = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
+    bars = [_m1(dt.datetime(2025, 1, 2, 10, 0, tzinfo=UTC))]
+    manifest = exp.run_export(
+        FakeMT5(rate_batches=[bars]),
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="m1",
+        start_utc=d0,
+        end_utc=d1,
+        out_dir=tmp_path,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+        compress=False,
+    )
+    assert manifest["metadata"]["timestamp_basis"] == exp.TIMESTAMP_BASIS
+    rep_ok = val.validate_dataset(tmp_path, "m1")
+    assert rep_ok.manifest_ok is True
+    assert rep_ok.timestamp_errors == 0
+
+    # Wrong/missing timestamp_basis in manifest["metadata"] -> manifest_ok is False
+    manifest_path = tmp_path / "m1" / "manifest.json"
+    bad_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    bad_manifest["metadata"]["timestamp_basis"] = "WRONG_BASIS"
+    manifest_path.write_text(json.dumps(bad_manifest), encoding="utf-8")
+    rep_bad_basis = val.validate_dataset(tmp_path, "m1")
+    assert rep_bad_basis.manifest_ok is False
+    assert any("timestamp_basis" in err for err in rep_bad_basis.manifest_errors)
+
+    # Restore valid timestamp_basis, then introduce a double-offset row in CSV
+    bad_manifest["metadata"]["timestamp_basis"] = exp.TIMESTAMP_BASIS
+    csv_path = tmp_path / bad_manifest["partitions"]["2025-01-02"]["relative_path"]
+    rows = csv_path.read_text(encoding="utf-8").splitlines()
+    header, data_row = rows[0], rows[1].split(",")
+    # Double-offset: shift utc_ts_ms by -2 hours while keeping raw_ts_s unchanged
+    data_row[2] = str(int(data_row[2]) - 2 * 3_600_000)
+    csv_path.write_text("\n".join([header, ",".join(data_row)]) + "\n", encoding="utf-8")
+    bad_manifest["partitions"]["2025-01-02"]["sha256"] = exp.sha256_file(csv_path)
+    manifest_path.write_text(json.dumps(bad_manifest), encoding="utf-8")
+
+    rep_dbl = val.validate_dataset(tmp_path, "m1")
+    assert rep_dbl.manifest_ok is True
+    assert rep_dbl.timestamp_errors > 0
+    assert rep_dbl.verdict == "DATA_PARTIAL"
+
+
+def test_f08_november_fold_sparse_and_utc_iso_mismatch(tmp_path: Path):
+    # Sparse November fold: only 06:30Z (offset=2) present at 08:30 server time
+    d0 = dt.datetime(2025, 11, 2, 0, 0, tzinfo=UTC)
+    d1 = dt.datetime(2025, 11, 3, 0, 0, tzinfo=UTC)
+    f2_utc = dt.datetime(2025, 11, 2, 6, 30, tzinfo=UTC)
+    f2_ms = exp.datetime_to_utc_ms(f2_utc)
+    srv_ms = exp.utc_ms_to_server_epoch_ms(f2_ms)
+
+    # Export a dummy tick first so manifest & directory structure exist
+    exp.run_export(
+        FakeMT5(tick_batches=[[_tick(dt.datetime(2025, 11, 2, 4, 0, tzinfo=UTC))]]),
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=d0,
+        end_utc=d1,
+        out_dir=tmp_path,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+        compress=False,
+    )
+    manifest_path = tmp_path / "ticks" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    csv_path = tmp_path / manifest["partitions"]["2025-11-02"]["relative_path"]
+
+    # Write a sparse fold row (06:30Z, offset=2) directly
+    csv_path.write_text(
+        "seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags\n"
+        f"0,{srv_ms},{f2_ms},2025-11-02T06:30:00.000Z,2,2650.10,2650.40,2650.10,0,0.0,6\n",
+        encoding="utf-8",
+    )
+    manifest["partitions"]["2025-11-02"]["sha256"] = exp.sha256_file(csv_path)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    rep_fold = val.validate_dataset(tmp_path, "ticks")
+    assert rep_fold.manifest_ok is True
+    assert rep_fold.timestamp_errors == 0
+
+    # Now corrupt utc_iso while keeping utc_ts_ms -> timestamp_errors > 0
+    csv_path.write_text(
+        "seq_idx,raw_ts_ms,utc_ts_ms,utc_iso,server_offset_h,bid,ask,last,volume,volume_real,flags\n"
+        f"0,{srv_ms},{f2_ms},2025-11-02T05:30:00.000Z,2,2650.10,2650.40,2650.10,0,0.0,6\n",
+        encoding="utf-8",
+    )
+    manifest["partitions"]["2025-11-02"]["sha256"] = exp.sha256_file(csv_path)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    rep_iso_bad = val.validate_dataset(tmp_path, "ticks")
+    assert rep_iso_bad.timestamp_errors > 0

@@ -22,9 +22,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
 UTC = dt.timezone.utc
+EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=UTC)
 EXPECTED_COMPANY = "OANDA Global Markets Limited"
 EXPECTED_SERVER = "OANDA_Global-Demo-1"
 EXPECTED_SYMBOL = "XAUUSD.sml"
+TIMESTAMP_BASIS = "MT5_SERVER_EPOCH_GD0_TZ_NY_CLOSE"
 DEFAULT_MIN_FREE_BYTES = 1_073_741_824  # 1 GiB
 
 
@@ -96,6 +98,30 @@ def utc_ms_to_server_epoch_ms(utc_ms: int) -> int:
     return utc_ms + offset_h * 3_600_000
 
 
+def datetime_to_utc_ms(value: dt.datetime) -> int:
+    """Convert a timezone-aware datetime to integer UTC epoch milliseconds."""
+    if value.tzinfo is None:
+        raise ValueError("value must be timezone-aware")
+    delta = value.astimezone(UTC) - EPOCH_UTC
+    return (delta.days * 86_400 + delta.seconds) * 1000 + (delta.microseconds // 1000)
+
+
+def _server_ms_validity(raw_ts_ms: int) -> tuple[int, int, bool, bool]:
+    cand3_ms = raw_ts_ms - 3 * 3_600_000
+    cand2_ms = raw_ts_ms - 2 * 3_600_000
+    cand3_dt = dt.datetime.fromtimestamp(cand3_ms / 1000.0, tz=UTC)
+    cand2_dt = dt.datetime.fromtimestamp(cand2_ms / 1000.0, tz=UTC)
+    valid3 = is_us_dst_utc(cand3_dt)
+    valid2 = not is_us_dst_utc(cand2_dt)
+    return cand3_ms, cand2_ms, valid3, valid2
+
+
+def is_spring_forward_gap_server_ms(raw_ts_ms: int) -> bool:
+    """Return True if raw_ts_ms falls inside the 1-hour US spring-forward gap."""
+    _, _, valid3, valid2 = _server_ms_validity(raw_ts_ms)
+    return not valid3 and not valid2
+
+
 def server_epoch_ms_to_utc_ms(
     raw_ts_ms: int,
     *,
@@ -105,14 +131,9 @@ def server_epoch_ms_to_utc_ms(
 
     Handles the 1-hour November DST fallback overlap (08:00..08:59 server time)
     where both UTC+3 (05:xxZ) and UTC+2 (06:xxZ) map to the same server wall clock.
+    Raises ValueError if raw_ts_ms falls inside the 1-hour US spring-forward gap.
     """
-    cand3_ms = raw_ts_ms - 3 * 3_600_000
-    cand2_ms = raw_ts_ms - 2 * 3_600_000
-    cand3_dt = dt.datetime.fromtimestamp(cand3_ms / 1000.0, tz=UTC)
-    cand2_dt = dt.datetime.fromtimestamp(cand2_ms / 1000.0, tz=UTC)
-
-    valid3 = is_us_dst_utc(cand3_dt)
-    valid2 = not is_us_dst_utc(cand2_dt)
+    cand3_ms, cand2_ms, valid3, valid2 = _server_ms_validity(raw_ts_ms)
 
     if valid3 and not valid2:
         return cand3_ms, 3
@@ -123,8 +144,9 @@ def server_epoch_ms_to_utc_ms(
         if is_dst_fold is True:
             return cand2_ms, 2
         return cand3_ms, 3
-    # Spring-forward gap (09:00-09:59 server time on 2nd Sun Mar): broker is UTC+2 -> +3.
-    return cand2_ms, 2
+    raise ValueError(
+        f"raw_ts_ms={raw_ts_ms} falls inside US spring-forward DST gap (09:00-09:59 server time)"
+    )
 
 
 def parse_utc_iso(value: str) -> dt.datetime:
@@ -556,6 +578,7 @@ def run_export(
             "requested_start_utc": start_utc.isoformat().replace("+00:00", "Z"),
             "requested_end_utc": end_utc.isoformat().replace("+00:00", "Z"),
             "timezone_authority": "GD0_TZ_NY_CLOSE",
+            "timestamp_basis": TIMESTAMP_BASIS,
         }
         save_manifest(manifest_path, manifest)
 
