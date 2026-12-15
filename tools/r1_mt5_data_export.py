@@ -258,7 +258,7 @@ class PartitionRecord:
     mode: str
     start_utc: str
     end_utc: str
-    status: str  # VERIFIED | EMPTY_HOLIDAY | FAILED
+    status: str  # VERIFIED | EMPTY_HOLIDAY | EMPTY_UNVERIFIED | FAILED
     row_count: int
     sha256: str | None
     relative_path: str | None
@@ -294,8 +294,8 @@ def _fetch_with_retry(
     for attempt in range(1, max_retries + 1):
         result = fn()
         last_err = last_error_fn()
-        # None indicates API failure; empty array with code==1 indicates genuine empty/holiday.
-        if result is not None:
+        # None or last_err[0] != 1 indicates API failure; empty array with code==1 indicates genuine empty.
+        if result is not None and last_err[0] == 1:
             return result, last_err
         if logger:
             logger.warning("MT5 fetch attempt %d/%d failed: %s", attempt, max_retries, last_err)
@@ -329,6 +329,7 @@ def export_partition(
     backoff_sec: float = 2.0,
     min_free_bytes: int = DEFAULT_MIN_FREE_BYTES,
     compress: bool = True,
+    verified_holidays: set[str] | None = None,
     logger: logging.Logger | None = None,
 ) -> PartitionRecord:
     """Export one half-open [chunk_start, chunk_end) partition with resume & no-overwrite."""
@@ -411,6 +412,7 @@ def export_partition(
     end_ms = int(chunk_end.timestamp() * 1000)
 
     row_count = 0
+    fetched_count = 0
     prev_utc_ms: int | None = None
     in_fold = False
 
@@ -457,6 +459,7 @@ def export_partition(
             )
 
         for seq_idx, r in enumerate(raw_rows):
+            fetched_count += 1
             if mode == "ticks":
                 raw_ms = int(_extract_field(r, "time_msc", 5, 0))
                 if raw_ms == 0:
@@ -519,16 +522,27 @@ def export_partition(
 
     if row_count == 0:
         tmp_path.unlink(missing_ok=True)
+        if chunk_start.weekday() == 5 or (verified_holidays is not None and partition_id in verified_holidays):
+            empty_status = "EMPTY_HOLIDAY"
+            empty_error = None
+        else:
+            empty_status = "EMPTY_UNVERIFIED"
+            empty_error = (
+                "all_fetched_rows_out_of_bounds"
+                if fetched_count > 0
+                else "no_rows_without_holiday_authority"
+            )
         rec = PartitionRecord(
             partition_id=partition_id,
             mode=mode,
             start_utc=chunk_start.isoformat().replace("+00:00", "Z"),
             end_utc=chunk_end.isoformat().replace("+00:00", "Z"),
-            status="EMPTY_HOLIDAY",
+            status=empty_status,
             row_count=0,
             sha256=None,
             relative_path=None,
             exported_at_utc=now_iso,
+            error=empty_error,
         )
     else:
         tmp_path.replace(file_path)
@@ -562,6 +576,7 @@ def run_export(
     backoff_sec: float = 2.0,
     min_free_bytes: int = DEFAULT_MIN_FREE_BYTES,
     compress: bool = True,
+    verified_holidays: set[str] | None = None,
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
     """Run full chunked export with Demo verification, resume, and manifest persistence."""
@@ -596,6 +611,7 @@ def run_export(
                 backoff_sec=backoff_sec,
                 min_free_bytes=min_free_bytes,
                 compress=compress,
+                verified_holidays=verified_holidays,
                 logger=logger,
             )
             save_manifest(manifest_path, manifest)

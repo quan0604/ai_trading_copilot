@@ -46,6 +46,7 @@ class ValidationReport:
     non_monotonic_ts: int = 0
     duplicate_ts_rows: int = 0
     timestamp_errors: int = 0
+    unverified_empty_partitions: int = 0
     warmup_d1_count: int = 0
     warmup_m15_count: int = 0
     warmup_ok: bool = False
@@ -114,6 +115,7 @@ def validate_dataset(
     *,
     calendar_csv: Path | None = None,
     calendar_point_in_time_verified: bool = False,
+    session_authority: dict[str, Any] | None = None,
 ) -> ValidationReport:
     """Validate exported tick or M1 dataset and optional USD 2025 calendar."""
     report = ValidationReport(mode=mode)
@@ -149,6 +151,7 @@ def validate_dataset(
 
     prev_utc_ms: int | None = None
     prev_seq: int | None = None
+    verified_holidays = set((session_authority or {}).get("verified_holidays", []))
 
     for part_id in sorted(partitions.keys()):
         rec = partitions[part_id]
@@ -157,7 +160,26 @@ def validate_dataset(
             report.manifest_ok = False
             report.manifest_errors.append(f"Partition {part_id} status=FAILED: {rec.get('error')}")
             continue
+        if status == "EMPTY_UNVERIFIED":
+            report.unverified_empty_partitions += 1
+            report.manifest_ok = False
+            report.manifest_errors.append(
+                f"Partition {part_id} status=EMPTY_UNVERIFIED: {rec.get('error')}"
+            )
+            continue
         if status == "EMPTY_HOLIDAY":
+            try:
+                part_date = dt.date.fromisoformat(part_id)
+            except ValueError:
+                report.manifest_ok = False
+                report.manifest_errors.append(f"Partition {part_id} invalid date for EMPTY_HOLIDAY")
+                continue
+            if part_date.weekday() < 5 and part_id not in verified_holidays:
+                report.unverified_empty_partitions += 1
+                report.manifest_ok = False
+                report.manifest_errors.append(
+                    f"Partition {part_id} weekday EMPTY_HOLIDAY not in session_authority['verified_holidays']"
+                )
             continue
         if status != "VERIFIED":
             report.manifest_ok = False
@@ -286,6 +308,7 @@ def validate_dataset(
 
     data_ready = (
         report.manifest_ok
+        and report.unverified_empty_partitions == 0
         and report.total_rows > 0
         and report.invalid_quotes == 0
         and report.non_monotonic_ts == 0

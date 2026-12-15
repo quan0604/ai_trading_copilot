@@ -213,7 +213,7 @@ def test_retry_empty_resume_and_no_overwrite(tmp_path: Path):
         backoff_sec=0.0,
         min_free_bytes=1,
     )
-    assert manifest["partitions"]["2025-01-01"]["status"] == "EMPTY_HOLIDAY"
+    assert manifest["partitions"]["2025-01-01"]["status"] == "EMPTY_UNVERIFIED"
     assert manifest["partitions"]["2025-01-02"]["status"] == "VERIFIED"
 
     # Resume should skip already VERIFIED 2025-01-02 without calling copy_ticks_range for it.
@@ -228,7 +228,7 @@ def test_retry_empty_resume_and_no_overwrite(tmp_path: Path):
         backoff_sec=0.0,
         min_free_bytes=1,
     )
-    assert len(client2.tick_calls) == 1  # only 2025-01-01 (EMPTY_HOLIDAY) re-checked
+    assert len(client2.tick_calls) == 1  # only 2025-01-01 (EMPTY_UNVERIFIED) re-checked
 
     # Tampering with verified file triggers PartitionOverwriteError on resume.
     fpath = tmp_path / manifest["partitions"]["2025-01-02"]["relative_path"]
@@ -407,3 +407,94 @@ def test_f08_november_fold_sparse_and_utc_iso_mismatch(tmp_path: Path):
 
     rep_iso_bad = val.validate_dataset(tmp_path, "ticks")
     assert rep_iso_bad.timestamp_errors > 0
+
+
+def test_f09_api_error_empty_unverified_and_holiday_authority(tmp_path: Path):
+    class EmptyWithErrorMT5(FakeMT5):
+        def copy_ticks_range(self, symbol: str, date_from: dt.datetime, date_to: dt.datetime, flags: int):
+            self.tick_calls.append((symbol, date_from, date_to, flags))
+            self._last_error = (-1, "Terminal: Call failed")
+            return []
+
+    # 1. Empty array [] with last_error != (1, "Success") must retry and mark FAILED
+    err_dir = tmp_path / "err_empty"
+    err_client = EmptyWithErrorMT5()
+    manifest_err = exp.run_export(
+        err_client,
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC),
+        end_utc=dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC),
+        out_dir=err_dir,
+        max_retries=2,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+    )
+    assert len(err_client.tick_calls) == 2
+    assert manifest_err["partitions"]["2025-01-02"]["status"] == "FAILED"
+
+    # 2. Empty array [] with (1, "Success") on weekday without verified_holidays -> EMPTY_UNVERIFIED
+    unver_dir = tmp_path / "unver_empty"
+    manifest_unver = exp.run_export(
+        FakeMT5(tick_batches=[[]]),
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC),
+        end_utc=dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC),
+        out_dir=unver_dir,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+    )
+    rec_unver = manifest_unver["partitions"]["2025-01-02"]
+    assert rec_unver["status"] == "EMPTY_UNVERIFIED"
+    assert rec_unver["error"] == "no_rows_without_holiday_authority"
+
+    rep_unver = val.validate_dataset(unver_dir, "ticks")
+    assert rep_unver.manifest_ok is False
+    assert rep_unver.unverified_empty_partitions == 1
+    assert not rep_unver.verdict.startswith("DATA_READY")
+
+    # 3. Filtered-to-zero rows (fetched > 0, all outside [start_ms, end_ms)) -> EMPTY_UNVERIFIED
+    oob_dir = tmp_path / "oob_empty"
+    d_start = dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC)
+    d_end = dt.datetime(2025, 1, 3, 0, 0, tzinfo=UTC)
+    manifest_oob = exp.run_export(
+        FakeMT5(tick_batches=[[_tick(d_end)]]),
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=d_start,
+        end_utc=d_end,
+        out_dir=oob_dir,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+    )
+    rec_oob = manifest_oob["partitions"]["2025-01-02"]
+    assert rec_oob["status"] == "EMPTY_UNVERIFIED"
+    assert rec_oob["error"] == "all_fetched_rows_out_of_bounds"
+
+    # 4. Weekday EMPTY_HOLIDAY requires session_authority["verified_holidays"] in validator
+    hol_dir = tmp_path / "hol_auth"
+    manifest_hol = exp.run_export(
+        FakeMT5(tick_batches=[[]]),
+        symbol=exp.EXPECTED_SYMBOL,
+        mode="ticks",
+        start_utc=dt.datetime(2025, 1, 1, 0, 0, tzinfo=UTC),
+        end_utc=dt.datetime(2025, 1, 2, 0, 0, tzinfo=UTC),
+        out_dir=hol_dir,
+        backoff_sec=0.0,
+        min_free_bytes=1,
+        verified_holidays={"2025-01-01"},
+    )
+    assert manifest_hol["partitions"]["2025-01-01"]["status"] == "EMPTY_HOLIDAY"
+
+    rep_no_auth = val.validate_dataset(hol_dir, "ticks")
+    assert rep_no_auth.manifest_ok is False
+    assert rep_no_auth.unverified_empty_partitions == 1
+
+    rep_with_auth = val.validate_dataset(
+        hol_dir,
+        "ticks",
+        session_authority={"verified_holidays": ["2025-01-01"]},
+    )
+    assert rep_with_auth.manifest_ok is True
+    assert rep_with_auth.unverified_empty_partitions == 0
