@@ -88,6 +88,68 @@ def test_interrupted_download_leaves_no_output(tmp_path):
     assert list(tmp_path.glob(".histdata-*")) == []
 
 
+def test_truncated_length_delimited_http_body_is_rejected(tmp_path):
+    data = make_archive(tmp_path / "source.zip")
+    wire = (b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: "
+            + str(len(data)).encode() + b"\r\n\r\n" + data[:-5])
+    class Socket:
+        def makefile(self, *args, **kwargs): return io.BytesIO(wire)
+    raw = http.client.HTTPResponse(Socket())
+    raw.begin()
+    class WrappedResponse:
+        status = raw.status
+        headers = raw.headers
+        def geturl(self): return URL
+        def read(self, size): return raw.read(size)
+        def __enter__(self): return self
+        def __exit__(self, *args): raw.close()
+    with pytest.raises(hd.HistDataError, match="(truncated|Content-Length)"):
+        download(tmp_path, WrappedResponse())
+    assert not (tmp_path / "out.zip").exists()
+    assert list(tmp_path.glob(".histdata-*")) == []
+
+
+def test_chunked_http_response_is_decoded_and_verified(tmp_path):
+    data = make_archive(tmp_path / "source.zip")
+    chunk = f"{len(data):X}\r\n".encode() + data + b"\r\n0\r\n\r\n"
+    wire = b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nTransfer-Encoding: chunked\r\n\r\n" + chunk
+    class Socket:
+        def makefile(self, *args, **kwargs): return io.BytesIO(wire)
+    raw = http.client.HTTPResponse(Socket())
+    raw.begin()
+    class WrappedResponse:
+        status = raw.status
+        headers = raw.headers
+        def geturl(self): return URL
+        def read(self, size): return raw.read(size)
+        def __enter__(self): return self
+        def __exit__(self, *args): raw.close()
+    record = download(tmp_path, WrappedResponse())
+    assert record["byte_count"] == len(data)
+    assert (tmp_path / "out.zip").read_bytes() == data
+
+
+def test_truncated_chunked_response_is_rejected_and_cleaned(tmp_path):
+    data = make_archive(tmp_path / "source.zip")
+    chunk = f"{len(data):X}\r\n".encode() + data + b"\r\n"  # Missing final zero chunk.
+    wire = b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nTransfer-Encoding: chunked\r\n\r\n" + chunk
+    class Socket:
+        def makefile(self, *args, **kwargs): return io.BytesIO(wire)
+    raw = http.client.HTTPResponse(Socket())
+    raw.begin()
+    class WrappedResponse:
+        status = raw.status
+        headers = raw.headers
+        def geturl(self): return URL
+        def read(self, size): return raw.read(size)
+        def __enter__(self): return self
+        def __exit__(self, *args): raw.close()
+    with pytest.raises((hd.HistDataError, http.client.IncompleteRead)):
+        download(tmp_path, WrappedResponse())
+    assert not (tmp_path / "out.zip").exists()
+    assert list(tmp_path.glob(".histdata-*")) == []
+
+
 def test_advertised_http_length_mismatch_is_rejected(tmp_path):
     data = make_archive(tmp_path / "source.zip")
     # Exercise the standard library's bounded HTTPResponse.read(size) behavior.
@@ -217,6 +279,21 @@ def test_publish_race_preserves_existing_file(tmp_path):
             download(tmp_path, Response(data))
     assert destination.read_bytes() == b"existing"
     assert list(tmp_path.glob(".histdata-*")) == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="A writer with access to the storage directory can replace staging after its final hash")
+def test_mutated_staging_file_is_not_published_after_hash_check(tmp_path):
+    original = make_archive(tmp_path / "source.zip")
+    replacement = make_archive(tmp_path / "replacement.zip", ROW.replace(b",1,2,", b",8,9,"))
+    actual_link = os.link
+    def replace_at_link(source, target):
+        Path(source).write_bytes(replacement)
+        actual_link(source, target)
+    with patch.object(hd.os, "link", side_effect=replace_at_link):
+        record = download(tmp_path, Response(original))
+    assert (tmp_path / "out.zip").read_bytes() == original
+    assert record["archive_sha256"] == hashlib.sha256(original).hexdigest()
 
 
 def test_large_status_hash_uses_bounded_reads(tmp_path):
@@ -365,6 +442,28 @@ def test_snapshot_hash_and_ticks_survive_in_place_rewrite(tmp_path):
     assert meta["archive_sha256"] == hashlib.sha256(original).hexdigest()
     assert meta["byte_count"] == len(original)
     assert [tick.bid for tick in ticks] == [Decimal("1")]
+
+
+def test_snapshot_closes_when_iteration_stops_early_or_fails(tmp_path):
+    real_snapshot = hd._archive_snapshot
+    handles = []
+    def capture(path):
+        result = real_snapshot(path)
+        handles.append(result[0])
+        return result
+    path = tmp_path / "source.zip"
+    make_archive(path, ROW + ROW.replace(b"000000001", b"000000002"))
+    with patch.object(hd, "_archive_snapshot", side_effect=capture):
+        ticks, _ = hd.parse_archive(path, expected_source_month=MONTH)
+        next(ticks)
+        assert not handles[-1].closed
+        ticks.close()
+        assert handles[-1].closed
+        make_archive(path, b"malformed\n")
+        ticks, _ = hd.parse_archive(path, expected_source_month=MONTH)
+        with pytest.raises(hd.HistDataError):
+            list(ticks)
+        assert handles[-1].closed
 
 
 def test_changed_download_is_not_published_after_snapshot_validation(tmp_path):

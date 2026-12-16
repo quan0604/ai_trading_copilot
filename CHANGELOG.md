@@ -507,3 +507,17 @@ SHA-256 tính theo Git blob trước và sau thay đổi.
 | docs/reviews/EXP-010-R3_TEST_EVIDENCE.md | Bằng chứng kiểm thử | Chưa có | 47668cef18f68c78f16bfeb2db5c98ec5d7bf2aa2d4c722db036f05451822919 |
 
 CHANGELOG.md trước thay đổi có SHA-256 da5dc45c83597196c2b35bb16d892505660bea1be67e9f3d59bc23b07fa12421. Hash sau thay đổi có thể lấy từ Git blob của commit bàn giao.
+
+## [EXP-010-R3-QA] 2026-12-16 — Xác minh độc lập Archive & HTTP
+
+Theo R1-DO-042, xác minh QA-01/QA-02, sáu finding R1 và các trường hợp HTTP, snapshot, manifest, staging. Verdict `PASS_WITH_NON_BLOCKING_FINDINGS` với giới hạn race staging khi tiến trình khác có quyền ghi thư mục. Focused **50 passed, 1 skipped, 1 xfailed**; full regression **232 passed, 1 skipped, 1 xfailed**, exit 0. `--runxfail` tái hiện race staging, exit 1. Cleanup callback pytest báo WinError 5 sau kết quả, không đổi exit code. Không sửa implementation/protocol/P01, không acquisition/backtest/MT5 và không mở EXP-020.
+
+SHA-256 tính trên Git blob với LF.
+
+| File | Lý do | Trước | Sau |
+|---|---|---|---|
+| `tests/test_exp010_r2_final_qa.py` | Thêm HTTP truncation/chunked, snapshot lifecycle và staging race | `cd6c8ab29d568d6f51203503447e169f305a5bffe46796e7f2abbf7553bea5c4` | `43516c323da1721b47159b152fc5be7d2a59ae785a726ac813841bc9e1154cf5` |
+| `docs/reviews/EXP-010-R3_QA_REPORT.md` | Ma trận, findings và verdict độc lập | Chưa có | `2324b117ae123bbc6a7bdeff01cf02ea190a9744a0aadbab145d97896c289823` |
+| `docs/reviews/EXP-010-R3_QA_TEST_EVIDENCE.md` | Focused/full regression evidence | Chưa có | `18ba0f28073814f487300817a009e68adedd2da64ccccf3387219b6781278b33` |
+
+SHA-256 của `CHANGELOG.md` trước thay đổi là `c921f5ecf646a6d69bf33ea17fea7b7f1d11144acc763b295b41705da99776bb`. Hash sau thay đổi có thể lấy từ Git blob của commit bàn giao.
