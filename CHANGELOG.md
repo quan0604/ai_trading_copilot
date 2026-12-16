@@ -1,3 +1,32 @@
+# [R1-DO-045 / EXP-BATCH-01] 2026-12-16 — End-to-End Exploratory Research Engine
+
+Triển khai end-to-end software foundation cho nhánh HistData Exploratory Research (`EXP-020`, `030`, `050`, `060`, `065`, `070`, `080` tooling) tại worktree `r1-prereg-lock` trên `research/r1-xauusd-quant-to-bot`: hợp đồng `Decimal` & hash chuẩn hóa, cấu hình khóa 18+18 ô & ma trận `T0`–`T4`, acquisition preflight/lock/retry, chuẩn hóa hai scenario (`TZ-PROVIDER-EST`, `TZ-NEW-YORK`) kèm DST fold/nonexistent và spread tháng `m-1`, market engine (`EventClock`, Bid-only OHLC, Wilder ATR, warm-up `100 D1 / 200 M15`, look-ahead guard), chiến lược H1/H2 & simulator price-distance `NO_TICK_GRID_APPROXIMATION`, `CAL-RETRO` (`RETROSPECTIVE_NON_PIT`), metrics & cost stress, runner fail-closed (`EXECUTION_BLOCKED_PRE_QA`), reviewer độc lập (`pro`) + TDD fix pass (`7f24a2f`), regression toàn repo (`266 passed, 1 skipped, 1 xfailed`), và pilot live `2024-08` ghi nhận `BLOCKED_EVIDENCE` (`unexpected HTTP content type`) ngoài repo tại `C:\histdata_xauusd_external`. Không sửa `adapter.py` v1.2.1, baseline, preset, protocol v1.1 hay preregistration.
+
+| File | SHA-256 trước | SHA-256 sau (LF) |
+|---|---|---|
+| `src/exploratory/histdata/contracts.py` | Mới | `614e2099d111f06d487c7ddb52f607bb8c31e17fe5275c23cda3d7f5d1f9da88` |
+| `src/exploratory/histdata/acquisition.py` | Mới | `eedbd148bed66b019c8a7ea08af64a86f9c6f97de5f60b8437198f4264fbef0c` |
+| `src/exploratory/histdata/normalization.py` | Mới | `8dd405ed2a0d81504239c60627db0802769fbc4f73555a39485a49c2dfd30fa4` |
+| `src/exploratory/histdata/market.py` | Mới | `c5c63c5efdc215c2508fe84c7704a89af26a1787be9b9aa18d3710c9baa72987` |
+| `src/exploratory/histdata/strategies.py` | Mới | `fab29e98b011dec57a09669b37a97f2a586566ed2e9a8af764d0d860a79994ad` |
+| `src/exploratory/histdata/execution.py` | Mới | `0c8ef18cded7f45cfb82aecdee5a81cb5a6d3351661b160bee23127f010a4205` |
+| `src/exploratory/histdata/calendars.py` | Mới | `ed1a0f5ecdea9714ba121754b9f807a5c6594bb08205a5fbb78db6c03091b481` |
+| `src/exploratory/histdata/metrics.py` | Mới | `ea18a3d03f6648b76960d74b693e721e81d1bb55dddacfe9a60d533fbbf5848d` |
+| `src/exploratory/histdata/runner.py` | Mới | `f5de2166c44273f4cf8ed521e0c2d8994de36eda70184dd612a4dd72aa1947f9` |
+| `configs/exploratory/scenarios.json` | Mới | `aba95436b81062eec4ccc36e80ccded8e83f253862f033565608a8d1b823c32f` |
+| `configs/exploratory/h1_grid.json` | Mới | `6892bae7acfa4ca8d892cfa1d974fabc71b29fdf513a16cdfd8585a84701b94d` |
+| `configs/exploratory/h2_grid.json` | Mới | `25498088e31d1700df0d1be98714050810fc6e88fc3bb5793775579a3939360a` |
+| `configs/exploratory/tier_cost_matrix.json` | Mới | `e44a793d550e6cc72da3689df5ad93bb2e46a4ffc5ddf814ecc89d8ff31a3dcd` |
+| `tools/histdata_xauusd_acquire.py` | Mới | `32d52790bd41492b0eec963eca520982aa07919da7db8a65163880d106037f76` |
+| `tools/histdata_xauusd_normalize.py` | Mới | `a686392434f11b7959f2b780c7c47aeab248eba80f9384da3e12983b4b0c19b5` |
+| `tools/histdata_xauusd_run.py` | Mới | `8e82c5b77d06a5fbf3e1a8d8fe6312407f975e7d322d03a8092a02971f3f8fe2` |
+| `tools/histdata_xauusd_report.py` | Mới | `ac18604819cbc92a2f2dcb62a924773f29aa0cab62d22a65146add52535710ea` |
+| `tests/exploratory/*.py` (8 files) | Mới | Xem `docs/reviews/EXP-BATCH-01_IMPLEMENTATION_REPORT.md` |
+| `docs/superpowers/plans/2026-12-16-exp-batch-01.md` | Mới | `6bc54de7db9c946d7e3b951c41b180cee58fdb2a8ae5305121544588c843e723` |
+| `docs/research/R1_PROGRAM_STATUS.md` | Mới / Cập nhật (`d33ac42d...`) | Xem commit |
+| `docs/reviews/EXP-BATCH-01_IMPLEMENTATION_REPORT.md` | Mới | Xem commit |
+| `CHANGELOG.md` | `9dcbe36e96a032325cab890cd4bfd8f5a20c5f5fa8290ca9ccceb5d957262f62` | Xem commit |
+
 # [R1-EXP-001-R1] 2026-12-15 — Finalize HistData exploratory protocol
 
 Theo R1-DO-034, chốt acquisition window nguồn 2023-07..2025-12, warm-up tối thiểu 100 D1/200 M15 complete và prior `prevClose`; rút timezone còn hai crosswalk riêng, quy tắc DST/fold xác định; Bid-only OHLC, Decimal execution, planned R/gap handling và khác biệt broker-specific; lagged previous-source-month spread cost với Bid cố định; ma trận T0–T4 phân tầng tránh Cartesian explosion. Đồng bộ dependency map và acceptance. Chỉ cập nhật tài liệu exploratory; không acquire data, code/backtest, thay R1 hoặc xem strategy outcomes.
