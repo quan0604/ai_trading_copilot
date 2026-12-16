@@ -550,3 +550,7 @@ SHA-256 tính trên Git blob với LF.
 | `docs/reviews/EXP-010-R3_QA_TEST_EVIDENCE.md` | Focused/full regression evidence | Chưa có | `18ba0f28073814f487300817a009e68adedd2da64ccccf3387219b6781278b33` |
 
 SHA-256 của `CHANGELOG.md` trước thay đổi là `c921f5ecf646a6d69bf33ea17fea7b7f1d11144acc763b295b41705da99776bb`. Hash sau thay đổi có thể lấy từ Git blob của commit bàn giao.
+## [EXP-BATCH-01-R1] 2026-12-17 — Cloud Resume Evidence
+
+Theo R1-DO-047, ghi nhận kết quả environment setup, regression và HistData pilot tại Cloud. Không thay đổi code hoặc cấu hình research; chưa hoàn thiện các deferred engine/scalability findings. Pilot `2024-08` dừng sau 2 attempts với `unexpected HTTP content type`; không có raw data. Xem `docs/reviews/EXP-BATCH-01-R1_COMPLETION_REPORT.md`.
+

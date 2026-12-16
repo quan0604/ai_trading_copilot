@@ -1,5 +1,7 @@
 # R1 Program Status
 
+> **Cloud resume note (R1-DO-047):** Current checkout remained at `ac276d530d464235f722be04657751798a42d524`. Cloud resume verified existing exploratory tests (34 passed; full repository 265 passed, 2 skipped, 1 xfailed, 53 subtests) and repeated the bounded HistData `2024-08` pilot (2 attempts, `unexpected HTTP content type`, `BLOCKED_EVIDENCE`). No new code was committed; deferred scalability/engine findings remain open. See [EXP-BATCH-01-R1 completion report](../reviews/EXP-BATCH-01-R1_COMPLETION_REPORT.md). Do not treat the older candidate hashes below as this Cloud candidate; no data was acquired and no real research was run.
+
 **Last updated:** 2026-12-16 (Asia/Ho_Chi_Minh)  
 **Active authorization:** `R1-DO-045` (`EXP-BATCH-01` — `PARTIAL_WITH_BLOCKERS` / Software Foundation `READY_FOR_INDEPENDENT_QA`)  
 **Repository / Branch:** `quan0604/ai_trading_copilot` / `research/r1-xauusd-quant-to-bot`  
