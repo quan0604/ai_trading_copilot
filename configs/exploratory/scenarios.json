@@ -1,0 +1,50 @@
+{
+  "dataset_id": "HISTDATA-XAUUSD-ASCII-TICK-V1",
+  "protocol_version": "1.1",
+  "protocol_sha256": "9fbf2ae84e10966fecc9b5c70b86d90847c65d7b6e24743c15c3334662b0b907",
+  "acquisition_months": {
+    "start": "2023-07",
+    "end": "2025-12",
+    "count": 30,
+    "pilot_month": "2024-08"
+  },
+  "windows": {
+    "warmup_months": ["2023-07", "2023-08", "2023-09", "2023-10", "2023-11", "2023-12"],
+    "primary_start_utc": "2024-01-01T00:00:00Z",
+    "primary_end_utc": "2026-01-01T00:00:00Z",
+    "descriptive_slices": [
+      {"slice_id": "2024", "start_utc": "2024-01-01T00:00:00Z", "end_utc": "2025-01-01T00:00:00Z"},
+      {"slice_id": "2025", "start_utc": "2025-01-01T00:00:00Z", "end_utc": "2026-01-01T00:00:00Z"}
+    ]
+  },
+  "warmup_thresholds": {
+    "min_complete_d1": 100,
+    "min_complete_m15": 200,
+    "require_prev_close": true
+  },
+  "session_tz": {
+    "london_open_tz": "Europe/London",
+    "london_open_local": "08:00:00",
+    "ny_close_tz": "America/New_York",
+    "ny_close_local": "17:00:00",
+    "time_exit_utc": "20:00:00"
+  },
+  "timezone_scenarios": [
+    {
+      "scenario_id": "TZ-PROVIDER-EST",
+      "role": "primary",
+      "mode": "FIXED_OFFSET",
+      "fixed_offset_hours": -5,
+      "dst_policy": "NONE"
+    },
+    {
+      "scenario_id": "TZ-NEW-YORK",
+      "role": "sensitivity",
+      "mode": "IANA_ZONE",
+      "iana_zone": "America/New_York",
+      "ambiguous_fold": 0,
+      "nonexistent_policy": "PRE_TRANSITION_OFFSET",
+      "exclude_flagged_days": true
+    }
+  ]
+}

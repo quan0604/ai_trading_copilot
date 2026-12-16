@@ -1,0 +1,39 @@
+{
+  "hypothesis_id": "H2",
+  "baseline_id": "H2-G09",
+  "orthogonal_neighbors": ["H2-G03", "H2-G15", "H2-G07", "H2-G11", "H2-G10"],
+  "invariants": {
+    "timeframe": "M15",
+    "signal_window_start_utc": "07:00:00",
+    "signal_window_last_open_utc": "16:45:00",
+    "expected_signal_bars_per_day": 40,
+    "atr_m15_period": 14,
+    "sl_buffer_atr": "0.10",
+    "max_concurrent_positions": 1,
+    "max_positions_per_level_per_day": 1,
+    "max_positions_per_day": 2,
+    "news_buffer_minutes": 30,
+    "time_exit_utc": "20:00:00",
+    "no_tick_grid_flag": "NO_TICK_GRID_APPROXIMATION"
+  },
+  "cells": [
+    {"config_id": "H2-G01", "tp_r": "1.5", "delta_atr": "0.05", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G02", "tp_r": "1.5", "delta_atr": "0.05", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G03", "tp_r": "1.5", "delta_atr": "0.10", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G04", "tp_r": "1.5", "delta_atr": "0.10", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G05", "tp_r": "1.5", "delta_atr": "0.20", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G06", "tp_r": "1.5", "delta_atr": "0.20", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G07", "tp_r": "2.0", "delta_atr": "0.05", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G08", "tp_r": "2.0", "delta_atr": "0.05", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G09", "tp_r": "2.0", "delta_atr": "0.10", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G10", "tp_r": "2.0", "delta_atr": "0.10", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G11", "tp_r": "2.0", "delta_atr": "0.20", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G12", "tp_r": "2.0", "delta_atr": "0.20", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G13", "tp_r": "3.0", "delta_atr": "0.05", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G14", "tp_r": "3.0", "delta_atr": "0.05", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G15", "tp_r": "3.0", "delta_atr": "0.10", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G16", "tp_r": "3.0", "delta_atr": "0.10", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G17", "tp_r": "3.0", "delta_atr": "0.20", "level_set": "PDH/PDL", "sl_buffer_atr": "0.10"},
+    {"config_id": "H2-G18", "tp_r": "3.0", "delta_atr": "0.20", "level_set": "PDH/PDL + Asia", "sl_buffer_atr": "0.10"}
+  ]
+}

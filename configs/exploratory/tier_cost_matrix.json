@@ -1,0 +1,66 @@
+{
+  "cartesian_forbidden": true,
+  "cost_reference_rule": "PREVIOUS_COMPLETED_SOURCE_MONTH_MEDIAN_SPREAD",
+  "spread_stress_anchor": "FIXED_BID_ASK_WIDENED",
+  "cost_cases": [
+    {"cost_case_id": "OBSERVED-SPREAD", "spread_mult": "1.0", "slippage_mult": "0", "commission_mult": "0", "kind": "BASE"},
+    {"cost_case_id": "SPREAD-1.5X", "spread_mult": "1.5", "slippage_mult": "0", "commission_mult": "0", "kind": "ONE_FACTOR"},
+    {"cost_case_id": "SPREAD-2.0X", "spread_mult": "2.0", "slippage_mult": "0", "commission_mult": "0", "kind": "ONE_FACTOR"},
+    {"cost_case_id": "SLIPPAGE-0.25X", "spread_mult": "1.0", "slippage_mult": "0.25", "commission_mult": "0", "kind": "ONE_FACTOR"},
+    {"cost_case_id": "SLIPPAGE-0.50X", "spread_mult": "1.0", "slippage_mult": "0.50", "commission_mult": "0", "kind": "ONE_FACTOR"},
+    {"cost_case_id": "COMMISSION-0.50X", "spread_mult": "1.0", "slippage_mult": "0", "commission_mult": "0.50", "kind": "ONE_FACTOR"},
+    {"cost_case_id": "COMMISSION-1.00X", "spread_mult": "1.0", "slippage_mult": "0", "commission_mult": "1.00", "kind": "ONE_FACTOR"},
+    {"cost_case_id": "SEVERE-CORNER", "spread_mult": "2.0", "slippage_mult": "0.50", "commission_mult": "1.00", "kind": "COMBINED_CORNER"}
+  ],
+  "tiers": {
+    "T0": {
+      "purpose": "DATA_LOGIC_QA",
+      "strategies": [],
+      "scenarios": ["TZ-PROVIDER-EST", "TZ-NEW-YORK"],
+      "calendar_tracks": ["BASE-NO-NEWS"],
+      "cost_cases": ["OBSERVED-SPREAD"],
+      "emit_strategy_metrics": false
+    },
+    "T1": {
+      "purpose": "BASELINE",
+      "strategies": ["H1-G08", "H2-G09"],
+      "scenarios": ["TZ-PROVIDER-EST", "TZ-NEW-YORK"],
+      "calendar_tracks": ["BASE-NO-NEWS"],
+      "cost_cases": ["OBSERVED-SPREAD"],
+      "emit_strategy_metrics": true
+    },
+    "T2": {
+      "purpose": "FIXED_GRID",
+      "strategies": "ALL_36_GRID_CELLS",
+      "scenarios": ["TZ-PROVIDER-EST"],
+      "calendar_tracks": ["BASE-NO-NEWS"],
+      "cost_cases": ["OBSERVED-SPREAD"],
+      "emit_strategy_metrics": true
+    },
+    "T3": {
+      "purpose": "COST_STRESS",
+      "strategies": ["H1-G08", "H2-G09"],
+      "scenarios": ["TZ-PROVIDER-EST"],
+      "calendar_tracks": ["BASE-NO-NEWS"],
+      "cost_cases": [
+        "OBSERVED-SPREAD",
+        "SPREAD-1.5X",
+        "SPREAD-2.0X",
+        "SLIPPAGE-0.25X",
+        "SLIPPAGE-0.50X",
+        "COMMISSION-0.50X",
+        "COMMISSION-1.00X",
+        "SEVERE-CORNER"
+      ],
+      "emit_strategy_metrics": true
+    },
+    "T4": {
+      "purpose": "CALENDAR_RETROSPECTIVE",
+      "strategies": ["H1-G08", "H2-G09"],
+      "scenarios": ["TZ-PROVIDER-EST"],
+      "calendar_tracks": ["BASE-NO-NEWS", "CAL-RETRO"],
+      "cost_cases": ["OBSERVED-SPREAD"],
+      "emit_strategy_metrics": true
+    }
+  }
+}
