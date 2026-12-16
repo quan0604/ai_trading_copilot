@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from src.exploratory.histdata.adapter import Tick
+from src.exploratory.histdata.calendars import build_calendar_manifest
 from src.exploratory.histdata.contracts import (
     CALENDAR_NON_PIT_FLAG,
     EXPLORATORY_DISCLAIMER,
@@ -157,10 +158,11 @@ def test_e2e_synthetic_quote_to_metrics_golden_and_deterministic_replay() -> Non
         "ISM", "retro", CALENDAR_NON_PIT_FLAG,
     )
     spec_t4 = TierRunSpec("T4", "H1", "H1-G08", TZ_SCENARIO_PROVIDER_EST, TRACK_CAL_RETRO, "OBSERVED-SPREAD", True)
+    cal_mf = build_calendar_manifest([cal_evt], source_id="retro", covered_dates=["2024-01-02", "2024-01-03"])
     out_t4 = execute_synthetic_replay(
         spec_t4, norm_est.quotes, evaluation_start_utc=eval_start,
         h1_configs=h1_configs, h2_configs=h2_configs, cost_cases=cost_cases,
-        calendar_events=(cal_evt,),
+        calendar_events=(cal_evt,), calendar_manifest=cal_mf,
     )
     assert len(out_t4.positions) == 1
     assert out_t4.positions[0].signal_utc.date() == date(2024, 1, 3)

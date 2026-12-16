@@ -4,10 +4,12 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .contracts import (
     NO_TICK_GRID_FLAG,
+    TRACK_CAL_RETRO,
+    CalendarEvent,
     Direction,
     EvaluabilityStatus,
     ExecutionEvent,
@@ -16,6 +18,27 @@ from .contracts import (
     PositionRecord,
     Quote,
 )
+from .normalization import _previous_month
+
+
+class CostInputMissingError(RuntimeError):
+    """Raised when lagged m-1 completed source month median spread is missing."""
+
+
+def _resolve_fill_cost(
+    q: Quote,
+    mult: Decimal,
+    prior_month_spreads: Mapping[str, Decimal | None] | None,
+    fallback: Decimal,
+) -> Decimal:
+    if prior_month_spreads is None or mult == 0:
+        return fallback
+    src_month = q.source_ref.source_month if q.source_ref else q.timestamp_utc.strftime("%Y-%m")
+    prev_m = _previous_month(src_month)
+    ref = prior_month_spreads.get(prev_m)
+    if ref is None:
+        raise CostInputMissingError(f"missing prior source month spread {prev_m} for {src_month}")
+    return mult * ref
 
 
 def _exit_quote_price(q: Quote, direction: Direction | str) -> Decimal:
@@ -46,6 +69,9 @@ def _track_open_position(
     remaining_quotes: Sequence[Quote],
     slippage_per_market_fill: Decimal = Decimal("0"),
     commission_round_trip: Decimal = Decimal("0"),
+    prior_month_spreads: Mapping[str, Decimal | None] | None = None,
+    slippage_mult: Decimal = Decimal("0"),
+    commission_mult: Decimal = Decimal("0"),
     early_close_utc: datetime | None = None,
     extra_flags: tuple[str, ...] = (),
 ) -> tuple[PositionRecord, list[ExecutionEvent]]:
@@ -54,6 +80,8 @@ def _track_open_position(
     planned_r = intent.planned_r_distance
     if planned_r <= 0:
         raise ValueError(f"planned_r_distance must be > 0, got {planned_r}")
+    entry_slip = _resolve_fill_cost(entry_quote, slippage_mult, prior_month_spreads, slippage_per_market_fill)
+    resolved_comm = _resolve_fill_cost(entry_quote, commission_mult, prior_month_spreads, commission_round_trip)
 
     if direction == Direction.LONG:
         entry_gap = max(Decimal("0"), actual_entry - intent.planned_entry)
@@ -137,8 +165,8 @@ def _track_open_position(
                 actual_sl_distance=actual_sl_dist,
                 entry_gap_distance=entry_gap,
                 gross_distance=Decimal("0"),
-                slippage_distance=slippage_per_market_fill,
-                commission_distance=commission_round_trip,
+                slippage_distance=entry_slip,
+                commission_distance=resolved_comm,
                 net_distance=Decimal("0"),
                 net_r=None,
                 mfe_r=mfe_dist / planned_r,
@@ -153,9 +181,14 @@ def _track_open_position(
 
     actual_exit = _exit_quote_price(exit_quote, direction)
     gross_dist = (actual_exit - actual_entry) if direction == Direction.LONG else (actual_entry - actual_exit)
-    # TP limit incurs 0 exit slippage; market entry + SL/Time Exit each incur slippage_per_market_fill
-    total_slip = slippage_per_market_fill * (Decimal("1") if exit_reason == ExitReason.TP else Decimal("2"))
-    net_dist = gross_dist - total_slip - commission_round_trip
+    # TP limit incurs 0 exit slippage; market entry + SL/Time Exit each incur fill slippage from their quote's m-1 month
+    exit_slip = (
+        Decimal("0")
+        if exit_reason == ExitReason.TP
+        else _resolve_fill_cost(exit_quote, slippage_mult, prior_month_spreads, slippage_per_market_fill)
+    )
+    total_slip = entry_slip + exit_slip
+    net_dist = gross_dist - total_slip - resolved_comm
     net_r = net_dist / planned_r
     holding_sec = int((exit_quote.timestamp_utc - entry_quote.timestamp_utc).total_seconds())
     overnight = exit_quote.timestamp_utc.date() != entry_quote.timestamp_utc.date()
@@ -198,7 +231,7 @@ def _track_open_position(
             entry_gap_distance=entry_gap,
             gross_distance=gross_dist,
             slippage_distance=total_slip,
-            commission_distance=commission_round_trip,
+            commission_distance=resolved_comm,
             net_distance=net_dist,
             net_r=net_r,
             mfe_r=mfe_dist / planned_r,
@@ -223,6 +256,9 @@ def simulate_h1_day(
     cost_case_id: str,
     slippage_per_market_fill: Decimal = Decimal("0"),
     commission_round_trip: Decimal = Decimal("0"),
+    prior_month_spreads: Mapping[str, Decimal | None] | None = None,
+    slippage_mult: Decimal = Decimal("0"),
+    commission_mult: Decimal = Decimal("0"),
     early_close_utc: datetime | None = None,
 ) -> tuple[list[PositionRecord], list[ExecutionEvent]]:
     """Simulate an H1 OCO pair across quotes starting at/after LO_utc."""
@@ -263,6 +299,9 @@ def simulate_h1_day(
                 remaining_quotes=quotes_from_lo[idx + 1 :],
                 slippage_per_market_fill=slippage_per_market_fill,
                 commission_round_trip=commission_round_trip,
+                prior_month_spreads=prior_month_spreads,
+                slippage_mult=slippage_mult,
+                commission_mult=commission_mult,
                 early_close_utc=early_close_utc,
             )
             pos_short, ev_s = _track_open_position(
@@ -271,6 +310,9 @@ def simulate_h1_day(
                 remaining_quotes=quotes_from_lo[idx + 1 :],
                 slippage_per_market_fill=slippage_per_market_fill,
                 commission_round_trip=commission_round_trip,
+                prior_month_spreads=prior_month_spreads,
+                slippage_mult=slippage_mult,
+                commission_mult=commission_mult,
                 early_close_utc=early_close_utc,
             )
             r_vals = [r for r in (pos_long.net_r, pos_short.net_r) if r is not None]
@@ -300,6 +342,9 @@ def simulate_h1_day(
                 remaining_quotes=quotes_from_lo[idx + 1 :],
                 slippage_per_market_fill=slippage_per_market_fill,
                 commission_round_trip=commission_round_trip,
+                prior_month_spreads=prior_month_spreads,
+                slippage_mult=slippage_mult,
+                commission_mult=commission_mult,
                 early_close_utc=early_close_utc,
             )
             return [pos], pos_events
@@ -319,11 +364,18 @@ def simulate_h2_day(
     tp_r: Decimal = Decimal("2.0"),
     slippage_per_market_fill: Decimal = Decimal("0"),
     commission_round_trip: Decimal = Decimal("0"),
+    prior_month_spreads: Mapping[str, Decimal | None] | None = None,
+    slippage_mult: Decimal = Decimal("0"),
+    commission_mult: Decimal = Decimal("0"),
+    known_calendar: Sequence[CalendarEvent] = (),
     early_close_utc: datetime | None = None,
 ) -> tuple[list[PositionRecord], list[ExecutionEvent], bool]:
-    """Simulate an H2 market order at open_utc(i+1), enforcing gap invalidation before entry."""
+    """Simulate an H2 market order strictly inside open_utc(i+1) bar, enforcing gap & news checks."""
+    entry_window_end = intent.signal_utc + timedelta(minutes=15)
     entry_idx: int | None = None
     for idx, q in enumerate(quotes_from_entry):
+        if q.timestamp_utc >= entry_window_end:
+            break
         if q.timestamp_utc >= intent.signal_utc:
             entry_idx = idx
             break
@@ -332,6 +384,25 @@ def simulate_h2_day(
 
     entry_q = quotes_from_entry[entry_idx]
     direction = Direction(intent.direction)
+    if calendar_track == TRACK_CAL_RETRO:
+        if any(
+            ev.currency.upper() == "USD"
+            and ev.impact.upper() == "HIGH"
+            and abs(ev.scheduled_utc - entry_q.timestamp_utc) <= timedelta(minutes=30)
+            for ev in known_calendar
+        ):
+            ev_news = ExecutionEvent(
+                event_utc=entry_q.timestamp_utc,
+                source_row_seq=entry_q.source_row_seq,
+                event_type="ENTRY_BLOCKED_NEWS",
+                signal_identity=intent.signal_identity,
+                direction=direction,
+                quote_side="NONE",
+                planned_price=intent.planned_entry,
+                actual_price=entry_q.bid,
+                gap_slippage_distance=Decimal("0"),
+            )
+            return [], [ev_news], False
     # Verify both entry side and executable exit side have not already reached/crossed SL (R1-T10)
     if direction == Direction.LONG:
         valid_entry = entry_q.ask > intent.initial_sl and entry_q.bid > intent.initial_sl
@@ -379,6 +450,9 @@ def simulate_h2_day(
         remaining_quotes=quotes_from_entry[entry_idx + 1 :],
         slippage_per_market_fill=slippage_per_market_fill,
         commission_round_trip=commission_round_trip,
+        prior_month_spreads=prior_month_spreads,
+        slippage_mult=slippage_mult,
+        commission_mult=commission_mult,
         early_close_utc=early_close_utc,
     )
     return [pos], events, True

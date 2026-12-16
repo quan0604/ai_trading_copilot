@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Iterator
 
 from .adapter import (
+    PARSER_VERSION,
+    SCHEMA_VERSION,
     ArchiveManifest,
     HistDataError,
     _check_path,
@@ -94,6 +96,7 @@ def exclusive_storage_lock(external_storage_root: str | Path) -> Iterator[Path]:
     resolved = root.resolve(strict=True)
     _storage_target(resolved / "raw" / ".lock-check.zip", resolved, ".zip")
     lock_file = resolved / ".histdata_writer.lock"
+    _check_path(lock_file)
     if lock_file in _ACTIVE_LOCKS:
         raise HistDataError("exclusive storage writer lock already held in process")
 
@@ -261,6 +264,9 @@ def _verify_existing_month(month: str, zip_path: Path, manifest_path: Path) -> M
             last = tick.source_timestamp_text
         current = {
             **previous,
+            "parser_version": PARSER_VERSION,
+            "schema_version": SCHEMA_VERSION,
+            "source_month": meta["source_month"],
             "byte_count": meta["byte_count"],
             "archive_sha256": meta["archive_sha256"],
             "csv_member": meta["csv_member"],
@@ -375,6 +381,13 @@ def acquire_month(
         )
 
 
+def _write_batch_report(external_root: Path, report: AcquisitionBatchReport) -> None:
+    inv_path = external_root / "manifests" / "acquisition_batch_report.json"
+    _, safe_inv = _storage_target(inv_path, external_root, ".json")
+    safe_inv.parent.mkdir(parents=True, exist_ok=True)
+    safe_inv.write_text(json.dumps(asdict(report), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def acquire_batch(
     months: tuple[str, ...] | list[str],
     external_storage_root: str | Path,
@@ -396,7 +409,7 @@ def acquire_batch(
             )
             results.append(pilot_res)
             if pilot_res.status == "BLOCKED_EVIDENCE":
-                return AcquisitionBatchReport(
+                report = AcquisitionBatchReport(
                     overall_status="BLOCKED_EVIDENCE",
                     pilot_month=PILOT_MONTH,
                     requested_months=ordered,
@@ -406,6 +419,8 @@ def acquire_batch(
                     preflight=preflight,
                     results=tuple(results),
                 )
+                _write_batch_report(root, report)
+                return report
         for month in ordered:
             if pilot_first and month == PILOT_MONTH:
                 continue
@@ -433,7 +448,5 @@ def acquire_batch(
         preflight=preflight,
         results=tuple(results),
     )
-    inv_path = Path(preflight.external_storage_root) / "manifests" / "acquisition_batch_report.json"
-    inv_path.parent.mkdir(parents=True, exist_ok=True)
-    inv_path.write_text(json.dumps(asdict(report), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _write_batch_report(Path(preflight.external_storage_root), report)
     return report

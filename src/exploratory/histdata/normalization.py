@@ -300,6 +300,9 @@ def normalize_ticks(
                 bad_dates.add(prev_quote.timestamp_utc.date().isoformat())
             elif q.timestamp_utc == prev_quote.timestamp_utc:
                 collisions += 1
+                if q.source_timestamp_text != prev_quote.source_timestamp_text:
+                    bad_dates.add(day_key)
+                    bad_dates.add(prev_quote.timestamp_utc.date().isoformat())
             else:
                 delta_sec = int((q.timestamp_utc - prev_quote.timestamp_utc).total_seconds())
                 if delta_sec > unclassified_gap_threshold_seconds:

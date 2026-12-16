@@ -7,7 +7,12 @@ import json
 from pathlib import Path
 
 from src.exploratory.histdata.contracts import canonical_json_bytes
-from src.exploratory.histdata.runner import ExecutionBlockedError, build_locked_tier_plan, verify_qa_signoff
+from src.exploratory.histdata.runner import (
+    ExecutionBlockedError,
+    build_locked_tier_plan,
+    compute_exploratory_code_hash,
+    verify_qa_signoff,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,7 +31,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.data_mode == "REAL":
         try:
-            verify_qa_signoff(Path(args.qa_signoff) if args.qa_signoff else None, expected_code_hash="UNSET")
+            verify_qa_signoff(
+                Path(args.qa_signoff) if args.qa_signoff else None,
+                expected_code_hash=compute_exploratory_code_hash(),
+            )
         except ExecutionBlockedError as exc:
             print(json.dumps({"status": "EXECUTION_BLOCKED_PRE_QA", "error": str(exc)}, indent=2))
             return 2

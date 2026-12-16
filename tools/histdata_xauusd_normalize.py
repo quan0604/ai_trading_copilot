@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
+from src.exploratory.histdata.adapter import HistDataError, _check_path, _repository_roots, _storage_target
 from src.exploratory.histdata.contracts import canonical_json_bytes
 from src.exploratory.histdata.normalization import normalize_archive_file
 
@@ -17,6 +18,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scenario", required=True, choices=["TZ-PROVIDER-EST", "TZ-NEW-YORK"])
     parser.add_argument("--output-summary", required=True, help="Output JSON summary path outside Git")
     args = parser.parse_args(argv)
+
+    out_path = Path(args.output_summary)
+    _check_path(out_path)
+    resolved_out = out_path.resolve(strict=False)
+    for repo in _repository_roots():
+        if resolved_out.is_relative_to(repo):
+            raise HistDataError("output summary path overlaps repository")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    _, safe_out = _storage_target(out_path, out_path.parent, ".json")
 
     res = normalize_archive_file(
         Path(args.archive),
@@ -37,9 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         "gaps": res.gaps,
         "partitions": res.partitions,
     }
-    out_path = Path(args.output_summary)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(json.loads(canonical_json_bytes(summary).decode("utf-8")), indent=2) + "\n", encoding="utf-8")
+    safe_out.write_text(json.dumps(json.loads(canonical_json_bytes(summary).decode("utf-8")), indent=2) + "\n", encoding="utf-8")
     return 0
 
 

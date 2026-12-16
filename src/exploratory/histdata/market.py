@@ -124,22 +124,35 @@ def build_bid_bars(
     timeframe: str,
     *,
     gaps: Sequence[GapRecord] = (),
+    coverage_bounds: tuple[datetime, datetime] | None = None,
 ) -> list[Bar]:
-    """Build Bid-only OHLC bars for M5, M15, or D1, marking gap/DST-flagged intervals NOT_EVALUABLE."""
+    """Build Bid-only OHLC bars for M5, M15, or D1, excluding DST-flagged rows and marking gap/partial intervals NOT_EVALUABLE."""
+    clean_quotes: list[Quote] = []
+    flagged_intervals: set[tuple[datetime, datetime]] = set()
+    for q in quotes:
+        bounds = _interval_for_quote(q.timestamp_utc, timeframe)
+        if q.ambiguous or q.nonexistent:
+            flagged_intervals.add(bounds)
+            continue
+        clean_quotes.append(q)
+
     buckets: dict[tuple[datetime, datetime], list[Quote]] = defaultdict(list)
-    for q in EventClock(quotes):
+    for q in EventClock(clean_quotes):
         bounds = _interval_for_quote(q.timestamp_utc, timeframe)
         buckets[bounds].append(q)
 
     bars: list[Bar] = []
     for (open_u, close_u) in sorted(buckets):
         qs = buckets[(open_u, close_u)]
-        has_dst_flag = any(q.ambiguous or q.nonexistent for q in qs)
+        has_dst_flag = (open_u, close_u) in flagged_intervals
         has_gap = any(
             g.gap_class in _BLOCKING_GAP_CLASSES and g.start_utc < close_u and g.end_utc > open_u
             for g in gaps
         )
-        complete = not has_dst_flag and not has_gap
+        outside_cov = (
+            coverage_bounds is not None and (open_u < coverage_bounds[0] or close_u > coverage_bounds[1])
+        )
+        complete = not has_dst_flag and not has_gap and not outside_cov
         evaluability = EvaluabilityStatus.EVALUABLE if complete else EvaluabilityStatus.NOT_EVALUABLE
         bids = [q.bid for q in qs]
         refs: tuple[SourceRef, ...] = tuple(q.source_ref for q in qs if q.source_ref is not None)

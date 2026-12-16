@@ -209,7 +209,9 @@ def evaluate_h2(
     lo_u = london_open_utc(bar.open_utc.astimezone(timezone.utc).date())
     high_levels: list[tuple[str, Decimal, int]] = [("PDH", snapshot.pdh, 1)]
     low_levels: list[tuple[str, Decimal, int]] = [("PDL", snapshot.pdl, 1)]
-    if cfg.level_set == "PDH/PDL + Asia" and bar.open_utc >= lo_u and snapshot.asia_complete:
+    if cfg.level_set == "PDH/PDL + Asia" and bar.open_utc >= lo_u:
+        if not snapshot.asia_complete:
+            return StrategyDecision("H2", cfg.config_id, snapshot.decision_utc, "SKIP", (), ("ASIA_RANGE_INCOMPLETE",), EvaluabilityStatus.ASIA_RANGE_INCOMPLETE)
         if snapshot.asia_high is not None:
             high_levels.append(("ASIA_HIGH", snapshot.asia_high, 0))
         if snapshot.asia_low is not None:
